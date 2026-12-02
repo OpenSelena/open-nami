@@ -37085,9 +37085,10 @@ import fs4 from "fs";
 import os4 from "os";
 import path3 from "path";
 var require2 = createRequire(import.meta.url);
-function listDetectedBrowsers() {
-  const isWin = process.platform === "win32";
-  const isMac = process.platform === "darwin";
+function listDetectedBrowsers(platformOverride) {
+  const platform2 = platformOverride ?? process.platform;
+  const isWin = platform2 === "win32";
+  const isMac = platform2 === "darwin";
   const home = os4.homedir();
   const candidates = [
     {
@@ -37526,7 +37527,7 @@ function detectSystemDefaultBrowser(execFn, platformOverride) {
     if (!detectedInfo && platform2 !== "darwin") detectedInfo = queryMac(execute);
     if (!detectedInfo && platform2 !== "linux") detectedInfo = queryLinux(execute);
   }
-  const allBrowsers = listDetectedBrowsers();
+  const allBrowsers = listDetectedBrowsers(platform2);
   if (detectedInfo) {
     const matched = allBrowsers.find((b) => b.id === detectedInfo.id);
     if (matched) {
@@ -41002,25 +41003,33 @@ async function runGalleryDl(options) {
   let downloadedCount = 0;
   let skippedCount = 0;
   let errorOutput = "";
-  let engineCmdStr = "gallery-dl";
-  try {
-    engineCmdStr = await ensureGalleryDl((status) => {
-      onProgress?.({
-        job: subDir,
-        downloadedCount: 0,
-        skippedCount: 0,
-        statusText: status
-      });
-    }, options.signal);
-  } catch (err) {
-    return {
-      success: false,
-      downloaded: 0,
-      skipped: 0,
-      error: err.message || String(err)
+  let engineCmd;
+  if (options.commandOverride) {
+    engineCmd = {
+      command: options.commandOverride.command,
+      baseArgs: options.commandOverride.baseArgs ?? []
     };
+  } else {
+    let engineCmdStr = "gallery-dl";
+    try {
+      engineCmdStr = await ensureGalleryDl((status) => {
+        onProgress?.({
+          job: subDir,
+          downloadedCount: 0,
+          skippedCount: 0,
+          statusText: status
+        });
+      }, options.signal);
+    } catch (err) {
+      return {
+        success: false,
+        downloaded: 0,
+        skipped: 0,
+        error: err.message || String(err)
+      };
+    }
+    engineCmd = buildResolvedEngineCommand("gallery-dl", engineCmdStr);
   }
-  const engineCmd = buildResolvedEngineCommand("gallery-dl", engineCmdStr);
   const fullArgs = [...engineCmd.baseArgs, ...args];
   return new Promise((resolve) => {
     onProgress?.({
@@ -41180,25 +41189,33 @@ async function runYtDlp(options) {
   let downloadedCount = 0;
   let skippedCount = 0;
   let errorOutput = "";
-  let engineCmdStr = "yt-dlp";
-  try {
-    engineCmdStr = await ensureYtDlp((status) => {
-      onProgress?.({
-        job: "Videos",
-        downloadedCount: 0,
-        skippedCount: 0,
-        statusText: status
-      });
-    }, options.signal);
-  } catch (err) {
-    return {
-      success: false,
-      downloaded: 0,
-      skipped: 0,
-      error: err.message || String(err)
+  let engineCmd;
+  if (options.commandOverride) {
+    engineCmd = {
+      command: options.commandOverride.command,
+      baseArgs: options.commandOverride.baseArgs ?? []
     };
+  } else {
+    let engineCmdStr = "yt-dlp";
+    try {
+      engineCmdStr = await ensureYtDlp((status) => {
+        onProgress?.({
+          job: "Videos",
+          downloadedCount: 0,
+          skippedCount: 0,
+          statusText: status
+        });
+      }, options.signal);
+    } catch (err) {
+      return {
+        success: false,
+        downloaded: 0,
+        skipped: 0,
+        error: err.message || String(err)
+      };
+    }
+    engineCmd = buildResolvedEngineCommand("yt-dlp", engineCmdStr);
   }
-  const engineCmd = buildResolvedEngineCommand("yt-dlp", engineCmdStr);
   const fullArgs = [...engineCmd.baseArgs, ...args];
   return new Promise((resolve) => {
     onProgress?.({

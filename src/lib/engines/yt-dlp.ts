@@ -19,6 +19,7 @@ export interface YtDlpOptions {
   limit?: number
   since?: number
   until?: number
+  commandOverride?: {command: string; baseArgs?: string[]}
   onProgress?: (progress: EngineProgress) => void
 }
 
@@ -113,26 +114,33 @@ export async function runYtDlp(options: YtDlpOptions): Promise<{success: boolean
   let skippedCount = 0
   let errorOutput = ''
 
-  let engineCmdStr = 'yt-dlp'
-  try {
-    engineCmdStr = await ensureYtDlp((status) => {
-      onProgress?.({
-        job: 'Videos',
-        downloadedCount: 0,
-        skippedCount: 0,
-        statusText: status,
-      })
-    }, options.signal)
-  } catch (err: any) {
-    return {
-      success: false,
-      downloaded: 0,
-      skipped: 0,
-      error: err.message || String(err),
+  let engineCmd: {command: string; baseArgs: string[]}
+  if (options.commandOverride) {
+    engineCmd = {
+      command: options.commandOverride.command,
+      baseArgs: options.commandOverride.baseArgs ?? [],
     }
+  } else {
+    let engineCmdStr = 'yt-dlp'
+    try {
+      engineCmdStr = await ensureYtDlp((status) => {
+        onProgress?.({
+          job: 'Videos',
+          downloadedCount: 0,
+          skippedCount: 0,
+          statusText: status,
+        })
+      }, options.signal)
+    } catch (err: any) {
+      return {
+        success: false,
+        downloaded: 0,
+        skipped: 0,
+        error: err.message || String(err),
+      }
+    }
+    engineCmd = buildResolvedEngineCommand('yt-dlp', engineCmdStr)
   }
-
-  const engineCmd = buildResolvedEngineCommand('yt-dlp', engineCmdStr)
   const fullArgs = [...engineCmd.baseArgs, ...args]
 
   return new Promise((resolve) => {

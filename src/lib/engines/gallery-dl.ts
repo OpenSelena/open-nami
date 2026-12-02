@@ -28,6 +28,7 @@ export interface GalleryDlOptions {
   since?: number
   until?: number
   abortAfterDuplicates?: number
+  commandOverride?: {command: string; baseArgs?: string[]}
   onProgress?: (progress: EngineProgress) => void
 }
 
@@ -165,26 +166,33 @@ export async function runGalleryDl(options: GalleryDlOptions): Promise<{success:
   let skippedCount = 0
   let errorOutput = ''
 
-  let engineCmdStr = 'gallery-dl'
-  try {
-    engineCmdStr = await ensureGalleryDl((status) => {
-      onProgress?.({
-        job: subDir,
-        downloadedCount: 0,
-        skippedCount: 0,
-        statusText: status,
-      })
-    }, options.signal)
-  } catch (err: any) {
-    return {
-      success: false,
-      downloaded: 0,
-      skipped: 0,
-      error: err.message || String(err),
+  let engineCmd: {command: string; baseArgs: string[]}
+  if (options.commandOverride) {
+    engineCmd = {
+      command: options.commandOverride.command,
+      baseArgs: options.commandOverride.baseArgs ?? [],
     }
+  } else {
+    let engineCmdStr = 'gallery-dl'
+    try {
+      engineCmdStr = await ensureGalleryDl((status) => {
+        onProgress?.({
+          job: subDir,
+          downloadedCount: 0,
+          skippedCount: 0,
+          statusText: status,
+        })
+      }, options.signal)
+    } catch (err: any) {
+      return {
+        success: false,
+        downloaded: 0,
+        skipped: 0,
+        error: err.message || String(err),
+      }
+    }
+    engineCmd = buildResolvedEngineCommand('gallery-dl', engineCmdStr)
   }
-
-  const engineCmd = buildResolvedEngineCommand('gallery-dl', engineCmdStr)
   const fullArgs = [...engineCmd.baseArgs, ...args]
 
   return new Promise((resolve) => {

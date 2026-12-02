@@ -40,9 +40,10 @@ export interface BrowserCandidate {
   engine: BrowserEngine
 }
 
-export function listDetectedBrowsers(): DetectedBrowser[] {
-  const isWin = process.platform === 'win32'
-  const isMac = process.platform === 'darwin'
+export function listDetectedBrowsers(platformOverride?: string): DetectedBrowser[] {
+  const platform = platformOverride ?? process.platform
+  const isWin = platform === 'win32'
+  const isMac = platform === 'darwin'
   const home = os.homedir()
 
   const candidates: BrowserCandidate[] = [
@@ -562,7 +563,7 @@ export function detectSystemDefaultBrowser(
     if (!detectedInfo && platform !== 'linux') detectedInfo = queryLinux(execute)
   }
 
-  const allBrowsers = listDetectedBrowsers()
+  const allBrowsers = listDetectedBrowsers(platform)
 
   if (detectedInfo) {
     const matched = allBrowsers.find(b => b.id === detectedInfo!.id)

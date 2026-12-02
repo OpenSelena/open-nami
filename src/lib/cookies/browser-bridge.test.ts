@@ -365,11 +365,13 @@ test('OS mappers identify LibreWolf across Windows, macOS, and Linux', () => {
 
 test('detectSystemDefaultBrowser preserves Flatpak Helium profileDir on Linux when available', () => {
   const origHome = process.env.HOME
+  const origUserProfile = process.env.USERPROFILE
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'nami-flatpak-helium-'))
   try {
     const flatpakDir = path.join(tmpHome, '.var', 'app', 'net.imput.Helium', 'config', 'helium')
     fs.mkdirSync(flatpakDir, { recursive: true })
     process.env.HOME = tmpHome
+    process.env.USERPROFILE = tmpHome
 
     const detected = detectSystemDefaultBrowser(
       (cmd) => (cmd.includes('xdg-settings') ? 'net.imput.Helium.desktop\n' : ''),
@@ -380,7 +382,10 @@ test('detectSystemDefaultBrowser preserves Flatpak Helium profileDir on Linux wh
     assert.equal(detected.available, true)
     assert.equal(detected.profileDir, flatpakDir)
   } finally {
-    process.env.HOME = origHome
+    if (origHome !== undefined) process.env.HOME = origHome
+    else delete process.env.HOME
+    if (origUserProfile !== undefined) process.env.USERPROFILE = origUserProfile
+    else delete process.env.USERPROFILE
     fs.rmSync(tmpHome, { recursive: true, force: true })
   }
 })

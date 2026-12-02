@@ -1076,42 +1076,24 @@ test('runGalleryDl and runYtDlp parse spawned stdout/stderr and emit Saved progr
   const fsPromises = await import('node:fs/promises')
   const tmpDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'nami-spawn-parse-'))
 
-  const prevGdl = process.env.GALLERY_DL_PATH
-  const prevYt = process.env.YT_DLP_PATH
   try {
-    const gdlScript = path.join(tmpDir, 'mock-gdl.js')
+    const gdlScript = path.join(tmpDir, 'mock-gdl.cjs')
     await fsPromises.writeFile(
       gdlScript,
       `console.log(${JSON.stringify(path.join(tmpDir, 'Photos', '12345.jpg'))});\nconsole.log('# ' + ${JSON.stringify(path.join(tmpDir, 'Photos', '12344.jpg'))});\n`,
     )
-    const ytScript = path.join(tmpDir, 'mock-yt.js')
+    const ytScript = path.join(tmpDir, 'mock-yt.cjs')
     await fsPromises.writeFile(
       ytScript,
       `console.log('[download] Destination: ' + ${JSON.stringify(path.join(tmpDir, 'Videos', 'Sample [vid_987].mp4'))});\nconsole.log('[download] 100% of 1.20MiB in 00:01');\nconsole.log('[download] vid_111: has already been recorded in the archive');\n`,
     )
-
-    let gdlExe = gdlScript
-    let ytExe = ytScript
-    if (process.platform === 'win32') {
-      gdlExe = path.join(tmpDir, 'mock-gdl.cmd')
-      ytExe = path.join(tmpDir, 'mock-yt.cmd')
-      await fsPromises.writeFile(gdlExe, `@echo off\r\n"${process.execPath}" "${gdlScript}" %*\r\n`)
-      await fsPromises.writeFile(ytExe, `@echo off\r\n"${process.execPath}" "${ytScript}" %*\r\n`)
-    } else {
-      await fsPromises.writeFile(gdlScript, `#!/usr/bin/env node\nconsole.log(${JSON.stringify(path.join(tmpDir, 'Photos', '12345.jpg'))});\nconsole.log('# ' + ${JSON.stringify(path.join(tmpDir, 'Photos', '12344.jpg'))});\n`)
-      await fsPromises.writeFile(ytScript, `#!/usr/bin/env node\nconsole.log('[download] Destination: ' + ${JSON.stringify(path.join(tmpDir, 'Videos', 'Sample [vid_987].mp4'))});\nconsole.log('[download] 100% of 1.20MiB in 00:01');\nconsole.log('[download] vid_111: has already been recorded in the archive');\n`)
-      await fsPromises.chmod(gdlScript, 0o755)
-      await fsPromises.chmod(ytScript, 0o755)
-    }
-
-    process.env.GALLERY_DL_PATH = gdlExe
-    process.env.YT_DLP_PATH = ytExe
 
     const gdlEvents: any[] = []
     const gdlRes = await runGalleryDl({
       profile: {platform: 'instagram', username: 'spawn_u', cleanUrl: 'https://instagram.com/spawn_u/', rawInput: 'spawn_u'},
       targetDir: tmpDir,
       subDir: 'Photos',
+      commandOverride: {command: process.execPath, baseArgs: [gdlScript]},
       onProgress: p => gdlEvents.push(p),
     })
     assert.equal(gdlRes.success, true)
@@ -1125,6 +1107,7 @@ test('runGalleryDl and runYtDlp parse spawned stdout/stderr and emit Saved progr
     const ytRes = await runYtDlp({
       profile: {platform: 'tiktok', username: 'spawn_u', cleanUrl: 'https://tiktok.com/@spawn_u', rawInput: 'spawn_u'},
       targetDir: tmpDir,
+      commandOverride: {command: process.execPath, baseArgs: [ytScript]},
       onProgress: p => ytEvents.push(p),
     })
     assert.equal(ytRes.success, true)
@@ -1135,10 +1118,6 @@ test('runGalleryDl and runYtDlp parse spawned stdout/stderr and emit Saved progr
     assert.equal(ytSaved.itemId, 'vid_987')
     assert.equal(ytSaved.filePath, path.join(tmpDir, 'Videos', 'Sample [vid_987].mp4'))
   } finally {
-    if (prevGdl !== undefined) process.env.GALLERY_DL_PATH = prevGdl
-    else delete process.env.GALLERY_DL_PATH
-    if (prevYt !== undefined) process.env.YT_DLP_PATH = prevYt
-    else delete process.env.YT_DLP_PATH
     await fsPromises.rm(tmpDir, {recursive: true, force: true})
   }
 })
