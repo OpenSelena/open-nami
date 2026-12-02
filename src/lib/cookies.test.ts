@@ -50,8 +50,9 @@ test('createSafeCookieCopy creates temporary copy with secure permissions and cl
   const srcCookie = path.join(tmpDir, 'test_cookies.txt')
   await fsPromises.writeFile(srcCookie, '# Sensitive cookie data\nsessionid=secret123\n')
 
-  const resolved = await createSafeCookieCopy(srcCookie)
+  const resolved = await createSafeCookieCopy(srcCookie, tmpDir)
   assert.equal(resolved.isTemporary, true)
+  assert.equal(path.dirname(resolved.filePath), tmpDir)
   assert.ok(fs.existsSync(resolved.filePath))
 
   if (process.platform !== 'win32') {

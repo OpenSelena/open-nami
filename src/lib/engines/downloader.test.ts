@@ -494,7 +494,9 @@ test('loadArchive interoperates with yt-dlp archive format and saveArchive persi
 
     const txtContent = await fs.readFile(ytdlpFile, 'utf-8')
 
-    assert.ok(txtContent.includes('newly_downloaded_123'))
+    assert.ok(txtContent.includes('tiktok 7123456789'))
+    assert.ok(txtContent.includes('instagram 987654321'))
+    assert.ok(txtContent.includes('generic newly_downloaded_123'))
 
   } finally {
 

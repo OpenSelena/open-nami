@@ -313,6 +313,15 @@ export function mapProgIdToBrowserId(
     }
   }
 
+  // LibreWolf
+  if (pLower.includes('librewolf') || cmd.includes('librewolf')) {
+    return {
+      id: 'librewolf',
+      name: 'LibreWolf',
+      engine: 'firefox',
+    }
+  }
+
   // Opera
   if (pLower.startsWith('opera') || pLower.includes('opera') || cmd.includes('opera.exe')) {
     return {
@@ -395,6 +404,9 @@ export function mapBundleIdToBrowserId(bundleId: string): BrowserIdentity {
   if (lower.includes('zen')) {
     return { id: 'zen', name: 'Zen Browser', engine: 'firefox' }
   }
+  if (lower.includes('librewolf')) {
+    return { id: 'librewolf', name: 'LibreWolf', engine: 'firefox' }
+  }
   if (lower.includes('opera')) {
     return { id: 'opera', name: 'Opera', engine: 'opera' }
   }
@@ -450,6 +462,9 @@ export function mapLinuxDesktopToBrowserId(desktopFile: string): BrowserIdentity
   }
   if (lower.includes('zen')) {
     return { id: 'zen', name: 'Zen Browser', engine: 'firefox' }
+  }
+  if (lower.includes('librewolf')) {
+    return { id: 'librewolf', name: 'LibreWolf', engine: 'firefox' }
   }
   if (lower.includes('opera')) {
     return { id: 'opera', name: 'Opera', engine: 'opera' }
@@ -552,7 +567,7 @@ export function detectSystemDefaultBrowser(
   if (detectedInfo) {
     const matched = allBrowsers.find(b => b.id === detectedInfo!.id)
     if (matched) {
-      if (detectedInfo.profileDir) {
+      if (!matched.available && detectedInfo.profileDir) {
         return {
           ...matched,
           profileDir: detectedInfo.profileDir,
@@ -693,13 +708,8 @@ export function extractGeckoCookiesToNetscape(
     }
     if (!DatabaseSync) return null
 
-    const db = new DatabaseSync(tempDb, { open: true, readOnly: true })
-    const whereClauses = platformDomains.map(() => 'host LIKE ?').join(' OR ')
-    const query = `SELECT host, path, isSecure, expiry, name, value, isHttpOnly FROM moz_cookies ${
-      whereClauses ? `WHERE ${whereClauses}` : ''
-    }`
-    const stmt = db.prepare(query)
-    const rows = stmt.all(...platformDomains) as Array<{
+    let db: any = null
+    let rows: Array<{
       host: string
       path: string
       isSecure: number
@@ -707,8 +717,20 @@ export function extractGeckoCookiesToNetscape(
       name: string
       value: string
       isHttpOnly: number
-    }>
-    db.close()
+    }> = []
+    try {
+      db = new DatabaseSync(tempDb, { open: true, readOnly: true })
+      const whereClauses = platformDomains.map(() => 'host LIKE ?').join(' OR ')
+      const query = `SELECT host, path, isSecure, expiry, name, value, isHttpOnly FROM moz_cookies ${
+        whereClauses ? `WHERE ${whereClauses}` : ''
+      }`
+      const stmt = db.prepare(query)
+      rows = stmt.all(...platformDomains)
+    } finally {
+      try {
+        db?.close()
+      } catch {}
+    }
 
     if (!rows || rows.length === 0) return null
 
@@ -768,11 +790,11 @@ export function resolveBrowserCookieArg(
       const profileDir = detectedHelium?.profileDir
       return profileDir ? `chrome:${profileDir}` : 'chrome'
     }
-    if (lower === 'zen') {
-      const detectedZen = listDetectedBrowsers().find(b => b.id === 'zen')
-      if (detectedZen?.profileDir) {
-        const geckoDir = findGeckoProfileDir(detectedZen.profileDir)
-        return geckoDir ? `firefox:${geckoDir}` : `firefox:${detectedZen.profileDir}`
+    if (lower === 'zen' || lower === 'librewolf') {
+      const detectedGecko = listDetectedBrowsers().find(b => b.id === lower)
+      if (detectedGecko?.profileDir) {
+        const geckoDir = findGeckoProfileDir(detectedGecko.profileDir)
+        return geckoDir ? `firefox:${geckoDir}` : `firefox:${detectedGecko.profileDir}`
       }
       return 'firefox'
     }
@@ -790,9 +812,9 @@ export function resolveBrowserCookieArg(
     return profileDir ? `chrome:${profileDir}` : 'chrome'
   }
 
-  if (id === 'zen') {
+  if (id === 'zen' || id === 'librewolf') {
     const profileDir =
-      browser.profileDir || listDetectedBrowsers().find(b => b.id === 'zen')?.profileDir
+      browser.profileDir || listDetectedBrowsers().find(b => b.id === id)?.profileDir
     if (profileDir) {
       const geckoDir = findGeckoProfileDir(profileDir)
       return geckoDir ? `firefox:${geckoDir}` : `firefox:${profileDir}`

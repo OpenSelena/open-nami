@@ -8,6 +8,7 @@ export interface EngineProgress {
   downloadedCount: number
   skippedCount: number
   currentFile?: string
+  filePath?: string
   statusText: string
   itemId?: string
 }

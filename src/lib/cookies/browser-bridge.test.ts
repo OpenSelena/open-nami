@@ -8,6 +8,7 @@ import {
   parseWindowsDefaultBrowserProgId,
   mapProgIdToBrowserId,
   parseMacDefaultBrowserBundleId,
+  mapBundleIdToBrowserId,
   parseLinuxDefaultBrowserDesktop,
   mapLinuxDesktopToBrowserId,
   detectSystemDefaultBrowser,
@@ -343,4 +344,43 @@ test('resolveBrowserCookieArg resolves zen to firefox profile format', () => {
   }
   const res = resolveBrowserCookieArg(zenDetected)
   assert.ok(res?.startsWith('firefox:'), 'Zen browser argument should format as firefox:<profileDir>')
+})
+
+test('OS mappers identify LibreWolf across Windows, macOS, and Linux', () => {
+  const win = mapProgIdToBrowserId('LibreWolfURL-123', '"C:\\Program Files\\LibreWolf\\librewolf.exe" %1')
+  assert.equal(win.id, 'librewolf')
+  assert.equal(win.name, 'LibreWolf')
+  assert.equal(win.engine, 'firefox')
+
+  const mac = mapBundleIdToBrowserId('org.mozilla.librewolf')
+  assert.equal(mac.id, 'librewolf')
+  assert.equal(mac.name, 'LibreWolf')
+  assert.equal(mac.engine, 'firefox')
+
+  const linux = mapLinuxDesktopToBrowserId('io.gitlab.librewolf-community.desktop')
+  assert.equal(linux.id, 'librewolf')
+  assert.equal(linux.name, 'LibreWolf')
+  assert.equal(linux.engine, 'firefox')
+})
+
+test('detectSystemDefaultBrowser preserves Flatpak Helium profileDir on Linux when available', () => {
+  const origHome = process.env.HOME
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'nami-flatpak-helium-'))
+  try {
+    const flatpakDir = path.join(tmpHome, '.var', 'app', 'net.imput.Helium', 'config', 'helium')
+    fs.mkdirSync(flatpakDir, { recursive: true })
+    process.env.HOME = tmpHome
+
+    const detected = detectSystemDefaultBrowser(
+      (cmd) => (cmd.includes('xdg-settings') ? 'net.imput.Helium.desktop\n' : ''),
+      'linux',
+    )
+    assert.ok(detected)
+    assert.equal(detected.id, 'helium')
+    assert.equal(detected.available, true)
+    assert.equal(detected.profileDir, flatpakDir)
+  } finally {
+    process.env.HOME = origHome
+    fs.rmSync(tmpHome, { recursive: true, force: true })
+  }
 })

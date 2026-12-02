@@ -1,17 +1,14 @@
 import path from 'node:path'
-import os from 'node:os'
 import fs from 'node:fs/promises'
 import fsSync from 'node:fs'
 import { EngineEventBus } from './event-bus.js'
 import { MediaLedger } from '../storage/ledger.js'
-import { countMediaFilesInDir } from '../storage/disk-sync.js'
-import { ExtractorPluginRegistry, defaultPluginRegistry } from './plugin.js'
+import { extractArchiveItemIds } from '../storage/disk-sync.js'
 import {
   expandPath,
   resolveDownloadBaseDir,
   resolveDefaultDownloadDir,
 } from './download-dirs.js'
-import type { DispatchOptions, EngineResult } from '../types.js'
 
 export {
   expandPath,
@@ -54,6 +51,11 @@ export async function cleanupEmptyCategoryDirs(targetDir: string): Promise<void>
                 break
               }
             } catch {}
+          } else if (entry === 'archive_gallery-dl.sqlite3') {
+            if (extractArchiveItemIds(fullPath).length > 0) {
+              hasArchiveIds = true
+              break
+            }
           }
         }
 
@@ -72,64 +74,29 @@ export async function cleanupEmptyCategoryDirs(targetDir: string): Promise<void>
 
 export class TaskManager {
   readonly events: EngineEventBus
-  readonly ledger: MediaLedger
-  readonly plugins: ExtractorPluginRegistry
+  private _ledger?: MediaLedger
 
-  constructor(eventBus?: EngineEventBus, ledger?: MediaLedger, plugins?: ExtractorPluginRegistry) {
+  constructor(eventBus?: EngineEventBus, ledger?: MediaLedger) {
     this.events = eventBus || new EngineEventBus()
-    this.ledger = ledger || new MediaLedger()
-    this.plugins = plugins || defaultPluginRegistry
+    this._ledger = ledger
   }
 
-  async execute(options: DispatchOptions): Promise<EngineResult> {
-    const { profile, choice } = options
-    const targetDir = options.outputDir || resolveDefaultDownloadDir(profile.platform, profile.username)
-
-    this.events.emit('job:start', { profile, choice, outputDir: targetDir })
-
-    let downloadedCount = 0
-    let skippedCount = 0
-    const errors: string[] = []
-
-    if (options.runnerOverrides?.nativeRunner) {
-      const subDir = choice === 'all' ? 'All' : (choice.charAt(0).toUpperCase() + choice.slice(1)) as any
-      const runRes = await options.runnerOverrides.nativeRunner(subDir)
-      downloadedCount += runRes.downloaded
-      skippedCount += runRes.skipped
-      if (!runRes.success) errors.push(runRes.error || 'Execution failed')
+  get ledger(): MediaLedger {
+    if (!this._ledger) {
+      this._ledger = new MediaLedger()
     }
+    return this._ledger
+  }
 
-    await cleanupEmptyCategoryDirs(targetDir)
+  hasInitializedLedger(): boolean {
+    return Boolean(this._ledger)
+  }
 
-    const result: EngineResult = {
-      success: errors.length === 0,
-      downloadedCount,
-      skippedCount,
-      errors,
-      outputDir: targetDir,
+  close(): void {
+    if (this._ledger) {
+      this._ledger.close()
+      this._ledger = undefined
     }
-
-    if (!options.noTrack && (result.success || result.downloadedCount > 0)) {
-      const diskStats = countMediaFilesInDir(targetDir)
-      const existing = this.ledger.getTrackedProfile(profile.platform, profile.username)
-      const finalCount = diskStats.count > 0
-        ? diskStats.count
-        : (existing?.mediaCount || 0) + result.downloadedCount
-
-      this.ledger.trackProfile({
-        platform: profile.platform,
-        username: profile.username,
-        profileUrl: profile.cleanUrl || `https://${profile.platform}.com/${profile.username}`,
-        targetDir,
-        choice: choice === 'all' && diskStats.choice ? diskStats.choice : choice,
-        lastPulledAt: new Date().toISOString(),
-        mediaCount: finalCount,
-        status: errors.length === 0 ? 'ok' : 'partial',
-      })
-    }
-
-    this.events.emit('job:complete', { result })
-    return result
   }
 }
 

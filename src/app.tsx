@@ -15,7 +15,7 @@ import {SettingsView, type SettingsField} from './components/views/settings-view
 import {WatcherView} from './components/views/watcher-view.js'
 import {BatchView} from './components/views/batch-view.js'
 import {PullView} from './components/views/pull-view.js'
-import {ThemeProvider, useTheme, nextThemeMode, type ThemeMode} from './theme.js'
+import {ThemeProvider, useTheme, nextThemeMode, isThemeMode, type ThemeMode} from './theme.js'
 import {
   parseProfileInput,
   buildCanonicalProfile,
@@ -28,7 +28,7 @@ import {revealInFileManager, openBrowser} from './lib/reveal.js'
 import {clickTargetAt, findFrameRow, frameRowSpan, type ClickTarget} from './lib/click-map.js'
 import {useMouseClick} from './lib/use-mouse-click.js'
 import {formatEngineError} from './lib/format.js'
-import {loadConfig} from './lib/config.js'
+import {loadConfig, type AppConfig} from './lib/config.js'
 import {getCachedUpdateInfo, checkForUpdate, type UpdateCheckResult} from './lib/update-check.js'
 import {getCachedAnnouncement, fetchAnnouncement, dismissAnnouncement, type Announcement} from './lib/announcements.js'
 import {useEngineEvents} from './lib/engines/core/use-engine-events.js'
@@ -113,7 +113,7 @@ export const HINTS: Record<AppPhase['name'], Array<[string, string]>> = {
   ],
   settings: [
     ['tab', 'switch field'],
-    ['↵', 'save'],
+    ['^s', 'save'],
     ['esc', 'back'],
     ['^c', 'quit'],
   ],
@@ -140,7 +140,7 @@ export const HINTS: Record<AppPhase['name'], Array<[string, string]>> = {
 export function App({
   initialInput,
   initialChoice,
-  initialThemeMode = 'auto',
+  initialThemeMode,
   outputDir,
   since,
   until,
@@ -160,7 +160,11 @@ export function App({
   writeMetadata?: boolean
   version?: string
 }) {
-  const [themeMode, setThemeMode] = useState<ThemeMode>(initialThemeMode)
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
+    if (initialThemeMode && isThemeMode(initialThemeMode)) return initialThemeMode
+    const cfgTheme = loadConfig().theme
+    return isThemeMode(cfgTheme) ? cfgTheme : 'auto'
+  })
   const cycleTheme = useCallback(() => {
     setThemeMode(nextThemeMode)
   }, [])
@@ -211,7 +215,11 @@ function InnerApp({
   const {stdout} = useStdout()
   const engineEvents = useEngineEvents()
 
-  const config = useMemo(() => loadConfig(), [])
+  const [config, setConfig] = useState<AppConfig>(() => loadConfig())
+  const reloadConfig = useCallback(() => {
+    setConfig(loadConfig())
+  }, [])
+  const settingsSaveRef = useRef<(() => void) | null>(null)
   const effectiveLimit = limit ?? config.defaultLimit
   const effectiveWriteMetadata = writeMetadata ?? Boolean(config.writeMetadata)
 
@@ -429,9 +437,7 @@ function InnerApp({
     }
 
     if (key.ctrl && (input === 's' || input === 'S')) {
-      if (phase.name === 'settings') {
-        setPhase({name: 'input'})
-      } else if (phase.name === 'input') {
+      if (phase.name === 'input') {
         setPhase({name: 'settings'})
       }
       return
@@ -471,26 +477,18 @@ function InnerApp({
       return
     }
 
-    if ((input === 'p' || input === 'P') && !key.ctrl && !key.meta) {
-      if (phase.name === 'pull') {
-        setPhase({name: 'input'})
-        refreshTrackedCount()
-        return
-      }
-    }
-
     if (key.ctrl && input === 'c') {
       exit()
       return
     }
 
     if (key.escape) {
-      if (phase.name === 'settings' || phase.name === 'watcher' || phase.name === 'pull') {
+      if (phase.name === 'watcher') {
         setPhase({name: 'input'})
         refreshTrackedCount()
         return
       }
-      if (phase.name === 'batch') {
+      if (phase.name === 'batch' || phase.name === 'pull' || phase.name === 'settings') {
         return
       }
       if (phase.name === 'platform') {
@@ -531,7 +529,15 @@ function InnerApp({
     const hintAction = (key: string): (() => void) | undefined => {
       if (key === '^c') return () => exit()
       if (key === '^t') return cycleTheme
-      if (key === '^s') return () => setPhase(prev => (prev.name === 'settings' ? {name: 'input'} : {name: 'settings'}))
+      if (key === '^s') {
+        return () => {
+          if (phase.name === 'settings') {
+            settingsSaveRef.current?.()
+          } else {
+            setPhase({name: 'settings'})
+          }
+        }
+      }
       if (key === '^w') return () => setPhase(prev => (prev.name === 'watcher' ? {name: 'input'} : {name: 'watcher'}))
       if (key === '^b') return () => setPhase(prev => (prev.name === 'batch' ? {name: 'input'} : {name: 'batch'}))
       if (key === '^h' || key === '^p') {
@@ -796,8 +802,14 @@ function InnerApp({
           gapComponent={Gap}
           focusedField={settingsFocus}
           onFocusChange={setSettingsFocus}
-          onSave={() => setPhase({name: 'input'})}
+          onSave={() => {
+            reloadConfig()
+            setPhase({name: 'input'})
+          }}
           onCancel={() => setPhase({name: 'input'})}
+          onRegisterSave={(saveFn) => {
+            settingsSaveRef.current = saveFn
+          }}
           updateAvailable={updateInfo?.updateAvailable}
           latestVersion={updateInfo?.latestVersion}
         />

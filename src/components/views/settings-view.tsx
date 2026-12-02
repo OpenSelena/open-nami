@@ -66,6 +66,7 @@ export type SettingsViewProps = {
   onFocusChange?: (field: SettingsField) => void
   onSave: () => void
   onCancel: () => void
+  onRegisterSave?: (saveFn: (() => void) | null) => void
   doctorChecker?: ((options: DoctorOptions) => Promise<DoctorReport>) | ((bin: 'gallery-dl' | 'yt-dlp' | 'ffmpeg') => Promise<boolean>)
   initialReport?: DoctorReport | null
   browsers?: DetectedBrowser[]
@@ -230,6 +231,7 @@ export function SettingsView({
   onFocusChange,
   onSave,
   onCancel,
+  onRegisterSave,
   doctorChecker,
   initialReport,
   browsers: browsersProp,
@@ -325,6 +327,11 @@ export function SettingsView({
     setSaved(true)
     onSave()
   }, [cookiesDir, cookiesFromBrowser, downloadDir, writeMetadata, defaultLimit, onSave])
+
+  useEffect(() => {
+    onRegisterSave?.(handleSave)
+    return () => onRegisterSave?.(null)
+  }, [onRegisterSave, handleSave])
 
   const browserFeedback = useMemo(() => {
     return formatBrowserFeedback(cookiesFromBrowser, detectedBrowsers, defaultBrowser)
@@ -560,7 +567,7 @@ export function SettingsView({
 
       <Gap />
       <Text color={theme.gray} dimColor={theme.dimSecondary}>
-        {saved ? '✓ preferences saved to ~/.open-nami/config.json' : 'tab / ↑↓ switch field · space toggle/cycle · ^s / ↵ save · esc back'}
+        {saved ? '✓ preferences saved to ~/.open-nami/config.json' : 'tab / ↑↓ switch field · space toggle/cycle · ^s save · esc back'}
       </Text>
     </Box>
   )

@@ -82,7 +82,7 @@ These flags skip the interactive picker and download the selected media category
 | `--resume` | | Resume download from saved pagination checkpoint |
 | `--write-metadata` | | Save post metadata and captions to sidecar `.json` files |
 | `--no-track` | | Do not add the downloaded profile to the tracked history registry |
-| `-p, --platform` | `<name>` | Specify platform (`instagram`, `tiktok`, `facebook`, `x`) for bare usernames in `--batch` or filtering in `pull`/`sync` |
+| `-p, --platform` | `<name>` | Specify platform (`instagram`, `tiktok`, `facebook`, `x`) for bare `@handle` inputs, `--batch`, or filtering in `pull`/`sync` |
 
 ### Modes & Automation
 

@@ -115,7 +115,7 @@ test('HINTS includes navigation and action shortcuts in settings phase', () => {
   assert.ok(HINTS.settings, 'HINTS must include settings phase')
   assert.deepEqual(HINTS.settings, [
     ['tab', 'switch field'],
-    ['↵', 'save'],
+    ['^s', 'save'],
     ['esc', 'back'],
     ['^c', 'quit'],
   ])

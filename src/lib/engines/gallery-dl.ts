@@ -1,7 +1,7 @@
 import {spawn} from 'node:child_process'
 import path from 'node:path'
 import fs from 'node:fs/promises'
-import {resolveEngineCommand} from './exec.js'
+import {buildResolvedEngineCommand} from './exec.js'
 import {ensureGalleryDl} from './fetcher.js'
 import type {ParsedProfile} from '../parser.js'
 import type {EngineProgress} from './types.js'
@@ -24,6 +24,9 @@ export interface GalleryDlOptions {
   cookiesFromBrowser?: string
   signal?: AbortSignal
   writeMetadata?: boolean
+  limit?: number
+  since?: number
+  until?: number
   abortAfterDuplicates?: number
   onProgress?: (progress: EngineProgress) => void
 }
@@ -37,9 +40,25 @@ export function buildGalleryDlArgs(options: {
   cookiePath?: string | null
   cookiesFromBrowser?: string
   writeMetadata?: boolean
+  limit?: number
+  since?: number
+  until?: number
   abortAfterDuplicates?: number
 }): string[] {
-  const {destDir, subDir, platform, cleanUrl, username, cookiePath, cookiesFromBrowser, writeMetadata, abortAfterDuplicates} = options
+  const {
+    destDir,
+    subDir,
+    platform,
+    cleanUrl,
+    username,
+    cookiePath,
+    cookiesFromBrowser,
+    writeMetadata,
+    limit,
+    since,
+    until,
+    abortAfterDuplicates,
+  } = options
   const args = [
     '-D', destDir,
     '-o', `user-agent=${UA}`,
@@ -54,6 +73,18 @@ export function buildGalleryDlArgs(options: {
 
   if (abortAfterDuplicates && abortAfterDuplicates > 0) {
     args.push('--abort', String(abortAfterDuplicates))
+  }
+
+  if (since !== undefined && !isNaN(since)) {
+    args.push('--date-after', String(Math.floor(since)))
+  }
+
+  if (until !== undefined && !isNaN(until)) {
+    args.push('--date-before', String(Math.floor(until)))
+  }
+
+  if (limit !== undefined && limit > 0) {
+    args.push('--range', `1-${Math.floor(limit)}`)
   }
 
   if (writeMetadata) {
@@ -108,6 +139,9 @@ export function buildGalleryDlArgs(options: {
 }
 
 export async function runGalleryDl(options: GalleryDlOptions): Promise<{success: boolean; downloaded: number; skipped: number; error?: string}> {
+  if (options.limit === 0) {
+    return {success: true, downloaded: 0, skipped: 0}
+  }
   const {profile, targetDir, subDir, cookiePath, onProgress} = options
   const destDir = subDir === 'All' ? targetDir : path.join(targetDir, subDir)
   await fs.mkdir(destDir, {recursive: true})
@@ -121,6 +155,9 @@ export async function runGalleryDl(options: GalleryDlOptions): Promise<{success:
     cookiePath,
     cookiesFromBrowser: options.cookiesFromBrowser,
     writeMetadata: options.writeMetadata,
+    limit: options.limit,
+    since: options.since,
+    until: options.until,
     abortAfterDuplicates: options.abortAfterDuplicates,
   })
 
@@ -147,9 +184,7 @@ export async function runGalleryDl(options: GalleryDlOptions): Promise<{success:
     }
   }
 
-  const engineCmd = engineCmdStr.includes(path.sep)
-    ? {command: engineCmdStr, baseArgs: []}
-    : resolveEngineCommand('gallery-dl')
+  const engineCmd = buildResolvedEngineCommand('gallery-dl', engineCmdStr)
   const fullArgs = [...engineCmd.baseArgs, ...args]
 
   return new Promise((resolve) => {
@@ -182,13 +217,15 @@ export async function runGalleryDl(options: GalleryDlOptions): Promise<{success:
         })
       } else if (trimmed.match(/\.(jpe?g|png|gif|webp|bmp|jfif|heic|avif|tiff|svg|mp4|mov|webm|mkv|avi|flv|m4v)$/i) || trimmed.includes(path.sep)) {
         downloadedCount++
-        const filename = path.basename(trimmed)
+        const resolvedPath = path.isAbsolute(trimmed) ? trimmed : path.join(destDir, trimmed)
+        const filename = path.basename(resolvedPath)
         onProgress?.({
           job: subDir,
           downloadedCount,
           skippedCount,
           currentFile: filename,
-          statusText: `Downloaded: ${filename}`,
+          filePath: resolvedPath,
+          statusText: `Saved: ${filename}`,
         })
       }
     }

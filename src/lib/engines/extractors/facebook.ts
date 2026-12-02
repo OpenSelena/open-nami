@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto'
 import {HttpClient, sleep} from './http.js'
 import type {Extractor, ExtractOptions, MediaItem} from './types.js'
 import type {ParsedProfile} from '../../parser.js'
@@ -28,8 +29,9 @@ export function decodeEscapedUrl(raw: string): string {
 export function deriveFacebookMediaId(
   url: string,
   type: 'photo' | 'video',
-  index: number,
+  _index?: number,
 ): {id: string; filenameSuffix: string} {
+  let hashInput = url.split('?')[0] || url
   try {
     const parsed = new URL(url)
     const fbid = parsed.searchParams.get('fbid')
@@ -44,8 +46,11 @@ export function deriveFacebookMediaId(
         return {id: `fb_${type}_${clean}`, filenameSuffix: `${type}_${clean}`}
       }
     }
+    const assetId = parsed.searchParams.get('id')
+    hashInput = assetId ? `${pathname}?id=${assetId}` : pathname
   } catch {}
-  return {id: `fb_${type}_${index}`, filenameSuffix: `${type}_${index}`}
+  const hash = createHash('sha256').update(hashInput).digest('hex').slice(0, 16)
+  return {id: `fb_${type}_${hash}`, filenameSuffix: `${type}_${hash}`}
 }
 
 export function extractFacebookMediaFromHtml(
@@ -127,7 +132,8 @@ export function extractFacebookMediaFromHtml(
   }
 
   // 4. Fallback: scontent photo links in raw HTML
-  if (items.length === 0) {
+  const photoCount = items.filter(i => i.type === 'photo').length
+  if (photoCount === 0) {
     const scontentRegex = /https:\/\/[^"'\s<>]*scontent[^"'\s<>]*\.(?:jpg|png|webp)[^"'\s<>]*/gi
     let sMatch: RegExpExecArray | null
     while ((sMatch = scontentRegex.exec(html)) !== null) {

@@ -161,7 +161,7 @@ test('PullView registers click targets for interactive mouse navigation', async 
     await new Promise((r) => setTimeout(r, 50))
     assert.ok(registeredTargets.length > 0, 'Expected click targets to be registered')
     assert.ok(registeredTargets.some(t => t.match === 'Pull Selected'))
-    assert.ok(registeredTargets.some(t => t.match === '@selenagomez'))
+    assert.ok(registeredTargets.some(t => t.match.includes('instagram') && t.match.includes('@selenagomez')))
   } finally {
     instance.unmount()
   }

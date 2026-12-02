@@ -35,6 +35,15 @@ export function startClipboardWatcher(options: WatcherOptions = {}): {
 
   let timer: NodeJS.Timeout | null = null
   let resolvePromise: (() => void) | null = null
+  const inFlightDispatches = new Set<Promise<void>>()
+
+  const finishIfIdle = () => {
+    if (!isRunning && inFlightDispatches.size === 0 && resolvePromise) {
+      const resolve = resolvePromise
+      resolvePromise = null
+      resolve()
+    }
+  }
 
   const stop = () => {
     if (!isRunning && !timer && !resolvePromise) return
@@ -43,11 +52,7 @@ export function startClipboardWatcher(options: WatcherOptions = {}): {
       clearTimeout(timer)
       timer = null
     }
-    if (resolvePromise) {
-      const resolve = resolvePromise
-      resolvePromise = null
-      resolve()
-    }
+    finishIfIdle()
   }
 
   if (options.signal) {
@@ -83,7 +88,7 @@ export function startClipboardWatcher(options: WatcherOptions = {}): {
             processedUrls.add(parsed.cleanUrl)
             options.onDetected?.(parsed)
 
-            dispatch({
+            const dispatchTask = dispatch({
               profile: parsed,
               choice: options.getChoice ? options.getChoice() : (options.choice || 'all'),
               outputDir: resolveDefaultDownloadDir(parsed.platform, parsed.username, options.outputDir),
@@ -102,6 +107,11 @@ export function startClipboardWatcher(options: WatcherOptions = {}): {
                 const error = err instanceof Error ? err : new Error(String(err))
                 options.onError?.(parsed, error)
               })
+              .finally(() => {
+                inFlightDispatches.delete(dispatchTask)
+                finishIfIdle()
+              })
+            inFlightDispatches.add(dispatchTask)
           }
         }
       } catch {}

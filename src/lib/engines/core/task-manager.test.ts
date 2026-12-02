@@ -1,76 +1,50 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { TaskManager } from './task-manager.js'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import os from 'node:os'
+import { TaskManager, cleanupEmptyCategoryDirs } from './task-manager.js'
 import { EngineEventBus } from './event-bus.js'
 import { MediaLedger } from '../storage/ledger.js'
 
-test('TaskManager executes job and emits events through EventBus', async () => {
-  const bus = new EngineEventBus()
-  const ledger = new MediaLedger(':memory:')
-  const manager = new TaskManager(bus, ledger)
-
-  let started = false
-  bus.on('job:start', () => { started = true })
-
-  const result = await manager.execute({
-    profile: { platform: 'instagram', username: 'testuser', cleanUrl: 'https://instagram.com/testuser', rawInput: 'testuser' },
-    choice: 'photos',
-    runnerOverrides: {
-      nativeRunner: async () => ({ success: true, downloaded: 2, skipped: 0 }),
-    },
-  })
-
-  assert.equal(started, true)
-  assert.equal(result.downloadedCount, 2)
-  ledger.close()
-})
-
-test('TaskManager initializes with default instances when none provided', () => {
+test('TaskManager lazily initializes MediaLedger only when accessed', () => {
   const manager = new TaskManager()
   assert.ok(manager.events instanceof EngineEventBus)
+  assert.equal(manager.hasInitializedLedger(), false)
+
   assert.ok(manager.ledger instanceof MediaLedger)
-  manager.ledger.close()
+  assert.equal(manager.hasInitializedLedger(), true)
+  manager.close()
+  assert.equal(manager.hasInitializedLedger(), false)
 })
 
-test('TaskManager emits job:complete event with accurate EngineResult', async () => {
+test('TaskManager uses injected EventBus and MediaLedger without creating defaults', () => {
   const bus = new EngineEventBus()
   const ledger = new MediaLedger(':memory:')
   const manager = new TaskManager(bus, ledger)
 
-  let completePayload: any = null
-  bus.on('job:complete', (payload) => {
-    completePayload = payload
-  })
-
-  const result = await manager.execute({
-    profile: { platform: 'tiktok', username: 'videocreator', cleanUrl: 'https://tiktok.com/@videocreator', rawInput: 'videocreator' },
-    choice: 'videos',
-    runnerOverrides: {
-      nativeRunner: async () => ({ success: true, downloaded: 5, skipped: 1 }),
-    },
-  })
-
-  assert.ok(completePayload)
-  assert.equal(completePayload.result.downloadedCount, 5)
-  assert.equal(completePayload.result.skippedCount, 1)
-  assert.equal(result.success, true)
-  ledger.close()
+  assert.equal(manager.events, bus)
+  assert.equal(manager.ledger, ledger)
+  assert.equal(manager.hasInitializedLedger(), true)
+  manager.close()
 })
 
-test('TaskManager captures runner errors properly', async () => {
-  const bus = new EngineEventBus()
-  const ledger = new MediaLedger(':memory:')
-  const manager = new TaskManager(bus, ledger)
+test('cleanupEmptyCategoryDirs removes empty folders and preserves folders with media', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'nami-tm-cleanup-'))
+  try {
+    const emptyPhotos = path.join(tmpDir, 'Photos')
+    const populatedVideos = path.join(tmpDir, 'Videos')
+    await fs.mkdir(emptyPhotos, { recursive: true })
+    await fs.mkdir(populatedVideos, { recursive: true })
+    await fs.writeFile(path.join(emptyPhotos, '.open-nami-archive.json'), '[]')
+    await fs.writeFile(path.join(populatedVideos, 'clip.mp4'), 'video')
 
-  const result = await manager.execute({
-    profile: { platform: 'x', username: 'elonmusk', cleanUrl: 'https://x.com/elonmusk', rawInput: 'elonmusk' },
-    choice: 'photos',
-    runnerOverrides: {
-      nativeRunner: async () => ({ success: false, downloaded: 0, skipped: 0, error: 'Network timeout' }),
-    },
-  })
+    await cleanupEmptyCategoryDirs(tmpDir)
 
-  assert.equal(result.success, false)
-  assert.deepEqual(result.errors, ['Network timeout'])
-  ledger.close()
+    await assert.rejects(fs.stat(emptyPhotos))
+    const videoStat = await fs.stat(populatedVideos)
+    assert.ok(videoStat.isDirectory())
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true })
+  }
 })

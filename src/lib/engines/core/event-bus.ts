@@ -1,19 +1,12 @@
 import { EventEmitter } from 'node:events'
 import type { ParsedProfile } from '../../parser.js'
-import type { MediaTarget, EngineResult } from '../types.js'
-import type { MediaItem } from '../extractors/types.js'
+import type { MediaTarget, EngineProgress, EngineResult } from '../types.js'
 
 export interface EngineEventMap {
   'job:start': { profile: ParsedProfile; choice: MediaTarget; outputDir: string }
-  'job:progress': { job: string; downloadedCount: number; skippedCount: number; currentFile?: string; statusText: string }
+  'job:progress': EngineProgress
   'job:complete': { result: EngineResult }
   'job:error': { error: string }
-  'item:discovered': { item: MediaItem }
-  'item:download:start': { item: MediaItem; destPath: string }
-  'item:download:progress': { item: MediaItem; bytesLoaded: number; bytesTotal?: number }
-  'item:download:complete': { item: MediaItem; destPath: string }
-  'item:download:skip': { item: MediaItem; reason: string }
-  'rate_limit:encountered': { platform: string; retryAfterMs: number }
 }
 
 export class EngineEventBus {

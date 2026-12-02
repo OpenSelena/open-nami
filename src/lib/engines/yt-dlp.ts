@@ -1,7 +1,7 @@
 import {spawn} from 'node:child_process'
 import path from 'node:path'
 import fs from 'node:fs/promises'
-import {resolveEngineCommand} from './exec.js'
+import {buildResolvedEngineCommand} from './exec.js'
 import {ensureYtDlp} from './fetcher.js'
 import type {ParsedProfile} from '../parser.js'
 import type {EngineProgress} from './types.js'
@@ -16,7 +16,14 @@ export interface YtDlpOptions {
   cookiesFromBrowser?: string
   signal?: AbortSignal
   writeMetadata?: boolean
+  limit?: number
+  since?: number
+  until?: number
   onProgress?: (progress: EngineProgress) => void
+}
+
+function formatYtDlpDate(epochSeconds: number): string {
+  return new Date(Math.floor(epochSeconds) * 1000).toISOString().slice(0, 10).replace(/-/g, '')
 }
 
 export function buildYtDlpArgs(options: {
@@ -26,8 +33,11 @@ export function buildYtDlpArgs(options: {
   cookiePath?: string | null
   cookiesFromBrowser?: string
   writeMetadata?: boolean
+  limit?: number
+  since?: number
+  until?: number
 }): string[] {
-  const {destDir, platform, cleanUrl, cookiePath, cookiesFromBrowser, writeMetadata} = options
+  const {destDir, platform, cleanUrl, cookiePath, cookiesFromBrowser, writeMetadata, limit, since, until} = options
   const args = [
     '-o', path.join(destDir, '%(title).150B [%(id)s].%(ext)s'),
     '--windows-filenames',
@@ -41,6 +51,18 @@ export function buildYtDlpArgs(options: {
     '--fragment-retries', '5',
     '--impersonate', 'chrome',
   ]
+
+  if (since !== undefined && !isNaN(since)) {
+    args.push('--dateafter', formatYtDlpDate(since))
+  }
+
+  if (until !== undefined && !isNaN(until)) {
+    args.push('--datebefore', formatYtDlpDate(until))
+  }
+
+  if (limit !== undefined && limit > 0) {
+    args.push('--max-downloads', String(Math.floor(limit)))
+  }
 
   if (platform === 'tiktok') {
     args.push('--sleep-requests', '0.5:1.2', '--retry-sleep', '429:exp=5:30')
@@ -68,6 +90,9 @@ export function buildYtDlpArgs(options: {
 }
 
 export async function runYtDlp(options: YtDlpOptions): Promise<{success: boolean; downloaded: number; skipped: number; error?: string}> {
+  if (options.limit === 0) {
+    return {success: true, downloaded: 0, skipped: 0}
+  }
   const {profile, targetDir, cookiePath, onProgress} = options
   const destDir = path.join(targetDir, 'Videos')
   await fs.mkdir(destDir, {recursive: true})
@@ -79,6 +104,9 @@ export async function runYtDlp(options: YtDlpOptions): Promise<{success: boolean
     cookiePath,
     cookiesFromBrowser: options.cookiesFromBrowser,
     writeMetadata: options.writeMetadata,
+    limit: options.limit,
+    since: options.since,
+    until: options.until,
   })
 
   let downloadedCount = 0
@@ -104,9 +132,7 @@ export async function runYtDlp(options: YtDlpOptions): Promise<{success: boolean
     }
   }
 
-  const engineCmd = engineCmdStr.includes(path.sep)
-    ? {command: engineCmdStr, baseArgs: []}
-    : resolveEngineCommand('yt-dlp')
+  const engineCmd = buildResolvedEngineCommand('yt-dlp', engineCmdStr)
   const fullArgs = [...engineCmd.baseArgs, ...args]
 
   return new Promise((resolve) => {
@@ -123,11 +149,14 @@ export async function runYtDlp(options: YtDlpOptions): Promise<{success: boolean
       signal: options.signal,
     })
 
+    let currentDestPath: string | undefined
+    let currentFilename: string | undefined
+
     const handleLine = (line: string) => {
       const trimmed = line.trim()
       if (!trimmed) return
 
-      if (trimmed.includes('has already been recorded in the archive') || trimmed.includes('[download] Destination:') && trimmed.includes('already exists')) {
+      if (trimmed.includes('has already been recorded in the archive') || (trimmed.includes('[download] Destination:') && trimmed.includes('already exists'))) {
         skippedCount++
         onProgress?.({
           job: 'Videos',
@@ -137,21 +166,31 @@ export async function runYtDlp(options: YtDlpOptions): Promise<{success: boolean
         })
       } else if (trimmed.includes('[download] Destination:')) {
         const dest = trimmed.replace('[download] Destination:', '').trim()
-        const filename = path.basename(dest)
+        currentDestPath = path.isAbsolute(dest) ? dest : path.join(destDir, dest)
+        currentFilename = path.basename(currentDestPath)
         onProgress?.({
           job: 'Videos',
           downloadedCount,
           skippedCount,
-          currentFile: filename,
-          statusText: `Downloading: ${filename}`,
+          currentFile: currentFilename,
+          filePath: currentDestPath,
+          statusText: `Downloading: ${currentFilename}`,
         })
+      } else if (trimmed.startsWith('[Merger] Merging formats into "') && trimmed.endsWith('"')) {
+        const dest = trimmed.slice('[Merger] Merging formats into "'.length, -1)
+        currentDestPath = path.isAbsolute(dest) ? dest : path.join(destDir, dest)
+        currentFilename = path.basename(currentDestPath)
       } else if (trimmed.includes('100% of')) {
         downloadedCount++
+        const idMatch = currentFilename?.match(/\[([^\]]+)\]\.[^.]+$/)
         onProgress?.({
           job: 'Videos',
           downloadedCount,
           skippedCount,
-          statusText: `Completed ${downloadedCount} videos`,
+          currentFile: currentFilename,
+          filePath: currentDestPath,
+          itemId: idMatch?.[1],
+          statusText: currentFilename ? `Saved: ${currentFilename}` : `Completed ${downloadedCount} videos`,
         })
       } else if (trimmed.startsWith('ERROR:')) {
         errorOutput += trimmed + '\n'
@@ -178,11 +217,12 @@ export async function runYtDlp(options: YtDlpOptions): Promise<{success: boolean
     child.on('close', (code) => {
       if (stdoutBuffer) handleLine(stdoutBuffer)
       if (stderrBuffer) handleLine(stderrBuffer)
+      const ok = code === 0 || code === 101 || downloadedCount > 0
       resolve({
-        success: code === 0 || downloadedCount > 0,
+        success: ok,
         downloaded: downloadedCount,
         skipped: skippedCount,
-        error: code !== 0 && downloadedCount === 0 ? errorOutput.slice(-300) : undefined,
+        error: !ok ? errorOutput.slice(-300) : undefined,
       })
     })
 

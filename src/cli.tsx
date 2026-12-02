@@ -3,10 +3,12 @@ import {createRequire} from 'node:module'
 import {render} from 'ink'
 import {App} from './app.js'
 import {captureFrames} from './lib/click-map.js'
-import {parseProfileInput, buildCanonicalProfile} from './lib/parser.js'
-import {dispatchDownload, resolveDefaultDownloadDir} from './lib/engines/dispatcher.js'
+import {parseProfileInput, buildCanonicalProfile, type ParsedProfile, type SupportedPlatform} from './lib/parser.js'
+import {dispatchDownload, resolveDefaultDownloadDir, defaultTaskManager} from './lib/engines/dispatcher.js'
 import {countMediaFilesInDir} from './lib/engines/storage/disk-sync.js'
 import type {MediaTarget} from './lib/engines/types.js'
+import {loadConfig} from './lib/config.js'
+import {isThemeMode, type ThemeMode} from './theme.js'
 import {generateCompletion} from './lib/completion.js'
 import {updateYtDlp, updateGalleryDl} from './lib/engines/fetcher.js'
 import {startClipboardWatcher} from './lib/watcher.js'
@@ -54,6 +56,7 @@ const HELP = `
     -o, --output         Set custom output directory
     -w, --watch          Watch clipboard for profile links and auto-download
     -b, --batch <file>   Download multiple profiles listed in a text file (one URL/user per line)
+    -p, --platform <name> Specify platform (instagram, tiktok, facebook, x) for @handles
     -U, --update         Update bundled engines (yt-dlp and gallery-dl) to latest release
     --update-ytdlp       Update only bundled yt-dlp binary
     --update-gallerydl   Update only bundled gallery-dl binary
@@ -89,6 +92,117 @@ const HELP = `
 
 export function shouldRunDirectDownload(initialChoice?: MediaTarget, initialInput?: string): boolean {
   return Boolean(initialChoice && initialInput)
+}
+
+export interface ParsedCliArgs {
+  initialInput?: string
+  initialChoice?: MediaTarget
+  outputDir?: string
+  themeMode?: ThemeMode
+  isWatchMode: boolean
+  batchFile?: string
+  cliPlatform?: SupportedPlatform
+  invalidPlatform?: string
+  since?: string
+  until?: string
+  limit?: number
+  isResume: boolean
+  writeMetadata?: boolean
+  noTrack: boolean
+}
+
+function parsePlatformValue(raw?: string): { valid?: SupportedPlatform; invalid?: string } {
+  const val = raw?.trim().toLowerCase()
+  if (val === 'instagram' || val === 'tiktok' || val === 'facebook' || val === 'x') {
+    return { valid: val }
+  }
+  return { invalid: raw }
+}
+
+export function parseCliArgs(args: string[]): ParsedCliArgs {
+  const parsedArgs: ParsedCliArgs = {
+    isWatchMode: false,
+    isResume: false,
+    noTrack: false,
+  }
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (arg === '-o' || arg === '--output') {
+      parsedArgs.outputDir = args[++i]
+    } else if (arg.startsWith('--output=')) {
+      parsedArgs.outputDir = arg.slice('--output='.length)
+    } else if (arg === '-w' || arg === '--watch') {
+      parsedArgs.isWatchMode = true
+    } else if (arg === '--theme') {
+      const val = args[++i]?.trim().toLowerCase()
+      if (isThemeMode(val)) parsedArgs.themeMode = val
+    } else if (arg.startsWith('--theme=')) {
+      const val = arg.slice('--theme='.length).trim().toLowerCase()
+      if (isThemeMode(val)) parsedArgs.themeMode = val
+    } else if (arg === '--photos') {
+      parsedArgs.initialChoice = 'photos'
+    } else if (arg === '--videos') {
+      parsedArgs.initialChoice = 'videos'
+    } else if (arg === '--stories') {
+      parsedArgs.initialChoice = 'stories'
+    } else if (arg === '--highlights') {
+      parsedArgs.initialChoice = 'highlights'
+    } else if (arg === '--all') {
+      parsedArgs.initialChoice = 'all'
+    } else if (arg === '--since') {
+      parsedArgs.since = args[++i]
+    } else if (arg.startsWith('--since=')) {
+      parsedArgs.since = arg.slice('--since='.length)
+    } else if (arg === '--until') {
+      parsedArgs.until = args[++i]
+    } else if (arg.startsWith('--until=')) {
+      parsedArgs.until = arg.slice('--until='.length)
+    } else if (arg === '-l' || arg === '--limit') {
+      const parsed = parseInt(args[++i], 10)
+      if (!isNaN(parsed) && parsed > 0) parsedArgs.limit = parsed
+    } else if (arg.startsWith('--limit=')) {
+      const parsed = parseInt(arg.slice('--limit='.length), 10)
+      if (!isNaN(parsed) && parsed > 0) parsedArgs.limit = parsed
+    } else if (arg === '--resume') {
+      parsedArgs.isResume = true
+    } else if (arg === '--write-metadata') {
+      parsedArgs.writeMetadata = true
+    } else if (arg === '--no-track') {
+      parsedArgs.noTrack = true
+    } else if (arg === '-b' || arg === '--batch') {
+      parsedArgs.batchFile = args[++i]
+    } else if (arg.startsWith('--batch=')) {
+      parsedArgs.batchFile = arg.slice('--batch='.length)
+    } else if (arg === '-p' || arg === '--platform') {
+      const { valid, invalid } = parsePlatformValue(args[++i])
+      if (valid) parsedArgs.cliPlatform = valid
+      else parsedArgs.invalidPlatform = invalid ?? ''
+    } else if (arg.startsWith('--platform=')) {
+      const { valid, invalid } = parsePlatformValue(arg.slice('--platform='.length))
+      if (valid) parsedArgs.cliPlatform = valid
+      else parsedArgs.invalidPlatform = invalid ?? ''
+    } else if (!arg.startsWith('-') && !parsedArgs.initialInput) {
+      parsedArgs.initialInput = arg
+    }
+  }
+
+  return parsedArgs
+}
+
+export function resolveDirectDownloadProfile(
+  input: string,
+  cliPlatform?: SupportedPlatform,
+): { profile: ParsedProfile; defaultedToInstagram: boolean } {
+  const parsed = parseProfileInput(input)
+  if (parsed.platform === 'unknown' && parsed.username) {
+    const platform = cliPlatform ?? 'instagram'
+    return {
+      profile: buildCanonicalProfile(platform, parsed.username, input),
+      defaultedToInstagram: !cliPlatform,
+    }
+  }
+  return { profile: parsed, defaultedToInstagram: false }
 }
 
 export function formatTrackedProfilesTable(profiles: TrackedProfileRecord[]): string {
@@ -480,80 +594,32 @@ async function main() {
     process.exit(exitCode)
   }
 
-  let initialInput: string | undefined
-  let initialChoice: MediaTarget | undefined
-  let outputDir: string | undefined
-  let themeMode: any = 'auto'
-  let isWatchMode = false
-  let batchFile: string | undefined
-  let cliPlatform: 'instagram' | 'tiktok' | 'facebook' | 'x' | undefined
-  let since: string | undefined
-  let until: string | undefined
-  let limit: number | undefined
-  let isResume = false
-  let writeMetadata = false
-  let noTrack = false
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]
-    if (arg === '-o' || arg === '--output') {
-      outputDir = args[++i]
-    } else if (arg.startsWith('--output=')) {
-      outputDir = arg.slice('--output='.length)
-    } else if (arg === '-w' || arg === '--watch') {
-      isWatchMode = true
-    } else if (arg === '--theme') {
-      themeMode = args[++i]
-    } else if (arg.startsWith('--theme=')) {
-      themeMode = arg.slice('--theme='.length)
-    } else if (arg === '--photos') {
-      initialChoice = 'photos'
-    } else if (arg === '--videos') {
-      initialChoice = 'videos'
-    } else if (arg === '--stories') {
-      initialChoice = 'stories'
-    } else if (arg === '--highlights') {
-      initialChoice = 'highlights'
-    } else if (arg === '--all') {
-      initialChoice = 'all'
-    } else if (arg === '--since') {
-      since = args[++i]
-    } else if (arg.startsWith('--since=')) {
-      since = arg.slice('--since='.length)
-    } else if (arg === '--until') {
-      until = args[++i]
-    } else if (arg.startsWith('--until=')) {
-      until = arg.slice('--until='.length)
-    } else if (arg === '-l' || arg === '--limit') {
-      const parsed = parseInt(args[++i], 10)
-      if (!isNaN(parsed) && parsed > 0) limit = parsed
-    } else if (arg.startsWith('--limit=')) {
-      const parsed = parseInt(arg.slice('--limit='.length), 10)
-      if (!isNaN(parsed) && parsed > 0) limit = parsed
-    } else if (arg === '--resume') {
-      isResume = true
-    } else if (arg === '--write-metadata') {
-      writeMetadata = true
-    } else if (arg === '--no-track') {
-      noTrack = true
-    } else if (arg === '-b' || arg === '--batch') {
-      batchFile = args[++i]
-    } else if (arg.startsWith('--batch=')) {
-      batchFile = arg.slice('--batch='.length)
-    } else if (arg === '-p' || arg === '--platform') {
-      const val = args[++i]?.toLowerCase()
-      if (val === 'instagram' || val === 'tiktok' || val === 'facebook' || val === 'x') {
-        cliPlatform = val
-      }
-    } else if (arg.startsWith('--platform=')) {
-      const val = arg.slice('--platform='.length).toLowerCase()
-      if (val === 'instagram' || val === 'tiktok' || val === 'facebook' || val === 'x') {
-        cliPlatform = val
-      }
-    } else if (!arg.startsWith('-') && !initialInput) {
-      initialInput = arg
-    }
+  const parsedArgs = parseCliArgs(args)
+  if (parsedArgs.invalidPlatform !== undefined) {
+    console.error(`open-nami: invalid platform "${parsedArgs.invalidPlatform}". Supported: instagram, tiktok, facebook, x.`)
+    process.exit(1)
   }
+
+  const config = loadConfig()
+  let {
+    initialInput,
+    initialChoice,
+    outputDir,
+    themeMode,
+    isWatchMode,
+    batchFile,
+    cliPlatform,
+    since,
+    until,
+    limit,
+    isResume,
+    writeMetadata,
+    noTrack,
+  } = parsedArgs
+
+  const effectiveWriteMetadata = writeMetadata ?? Boolean(config.writeMetadata)
+  const effectiveLimit = limit ?? config.defaultLimit
+  const effectiveThemeMode: ThemeMode = themeMode ?? (isThemeMode(config.theme) ? config.theme : 'auto')
 
   if (isWatchMode) {
     const choice = initialChoice || 'all'
@@ -564,36 +630,44 @@ async function main() {
     console.log(`  \x1b[90mPress Ctrl+C to stop.\x1b[0m\n`)
 
     const controller = new AbortController()
-    process.on('SIGINT', () => {
+    const onSigint = () => {
+      if (controller.signal.aborted) {
+        process.exit(130)
+      }
       console.log('\n[open-nami] Stopping clipboard watcher…')
       controller.abort()
-      process.exit(0)
-    })
+    }
+    process.on('SIGINT', onSigint)
 
-    const {promise} = startClipboardWatcher({
-      choice,
-      outputDir,
-      writeMetadata,
-      signal: controller.signal,
-      onDetected: (p) => {
-        console.log(`\n❯ \x1b[32mDetected:\x1b[0m @${p.username} on \x1b[35m${p.platform}\x1b[0m`)
-        console.log(`  \x1b[90mDownloading ${choice}…\x1b[0m`)
-      },
-      onProgress: (_p, statusText) => {
-        process.stdout.write(`\r  \x1b[90m→ ${statusText.slice(0, 70)}\x1b[0m\x1b[K`)
-      },
-      onComplete: (p, res) => {
-        process.stdout.write('\r\x1b[K')
-        console.log(`✓ \x1b[32mFinished @${p.username}:\x1b[0m ${res.downloadedCount} downloaded, ${res.skippedCount} skipped`)
-        if (res.outputDir) console.log(`  \x1b[90mSaved to:\x1b[0m ${res.outputDir}`)
-      },
-      onError: (p, err) => {
-        process.stdout.write('\r\x1b[K')
-        console.error(`✗ \x1b[31mError downloading @${p.username}:\x1b[0m ${err.message}`)
-      },
-    })
+    try {
+      const {promise} = startClipboardWatcher({
+        choice,
+        outputDir,
+        writeMetadata: effectiveWriteMetadata,
+        signal: controller.signal,
+        onDetected: (p) => {
+          console.log(`\n❯ \x1b[32mDetected:\x1b[0m @${p.username} on \x1b[35m${p.platform}\x1b[0m`)
+          console.log(`  \x1b[90mDownloading ${choice}…\x1b[0m`)
+        },
+        onProgress: (_p, statusText) => {
+          process.stdout.write(`\r  \x1b[90m→ ${statusText.slice(0, 70)}\x1b[0m\x1b[K`)
+        },
+        onComplete: (p, res) => {
+          process.stdout.write('\r\x1b[K')
+          console.log(`✓ \x1b[32mFinished @${p.username}:\x1b[0m ${res.downloadedCount} downloaded, ${res.skippedCount} skipped`)
+          if (res.outputDir) console.log(`  \x1b[90mSaved to:\x1b[0m ${res.outputDir}`)
+        },
+        onError: (p, err) => {
+          process.stdout.write('\r\x1b[K')
+          console.error(`✗ \x1b[31mError downloading @${p.username}:\x1b[0m ${err.message}`)
+        },
+      })
 
-    await promise
+      await promise
+    } finally {
+      process.removeListener('SIGINT', onSigint)
+      defaultTaskManager.close()
+    }
     process.exit(0)
   }
 
@@ -603,14 +677,18 @@ async function main() {
     console.log(`  \x1b[90mBatch file:\x1b[0m ${batchFile}`)
     console.log(`  \x1b[90mTarget media:\x1b[0m \x1b[33m${choice}\x1b[0m`)
     if (outputDir) console.log(`  \x1b[90mOutput directory:\x1b[0m ${outputDir}`)
-    if (limit) console.log(`  \x1b[90mPer-account limit:\x1b[0m ${limit}`)
+    if (effectiveLimit) console.log(`  \x1b[90mPer-account limit:\x1b[0m ${effectiveLimit}`)
     console.log()
 
     const controller = new AbortController()
-    process.on('SIGINT', () => {
+    const onSigint = () => {
+      if (controller.signal.aborted) {
+        process.exit(130)
+      }
       console.log('\n[open-nami] Aborting batch queue…')
       controller.abort()
-    })
+    }
+    process.on('SIGINT', onSigint)
 
     try {
       const result = await runBatchQueue({
@@ -620,9 +698,9 @@ async function main() {
         outputDir,
         since,
         until,
-        limit,
+        limit: effectiveLimit,
         resume: isResume,
-        writeMetadata,
+        writeMetadata: effectiveWriteMetadata,
         noTrack,
         signal: controller.signal,
         onAccountStart: (item, idx, total) => {
@@ -649,6 +727,9 @@ async function main() {
     } catch (err: any) {
       console.error(`open-nami batch error: ${err.message || String(err)}`)
       process.exit(1)
+    } finally {
+      process.removeListener('SIGINT', onSigint)
+      defaultTaskManager.close()
     }
   }
 
@@ -656,34 +737,70 @@ async function main() {
 
   // Direct execution (headless or direct terminal flag invocations)
   if (initialChoice && initialInput) {
-    const parsed = parseProfileInput(initialInput)
+    const { profile: parsed, defaultedToInstagram } = resolveDirectDownloadProfile(initialInput, cliPlatform)
     if (parsed.platform === 'unknown' || !parsed.cleanUrl) {
       console.error(`open-nami: that doesn't look like a valid profile URL or username: ${initialInput}`)
       process.exit(1)
     }
-    console.log(`[open-nami] downloading ${initialChoice} for @${parsed.username}…`)
+    if (defaultedToInstagram) {
+      console.log(`[open-nami] defaulting bare handle @${parsed.username} to instagram (pass -p <platform> to override)`)
+    }
+    console.log(`[open-nami] downloading ${initialChoice} for @${parsed.username} (${parsed.platform})…`)
+
+    const controller = new AbortController()
+    const onSigint = () => {
+      if (controller.signal.aborted) {
+        process.exit(130)
+      }
+      console.error('\n[open-nami] Aborting download…')
+      controller.abort()
+    }
+    process.on('SIGINT', onSigint)
+
     try {
+      const targetDir = resolveDefaultDownloadDir(parsed.platform, parsed.username, outputDir)
       const res = await dispatchDownload({
         profile: parsed,
         choice: initialChoice,
-        outputDir,
+        outputDir: targetDir,
         since,
         until,
-        limit,
+        limit: effectiveLimit,
         resume: isResume,
-        writeMetadata,
+        writeMetadata: effectiveWriteMetadata,
         noTrack,
+        signal: controller.signal,
         onProgress: (progress) => {
           if (progress.currentFile) {
             console.log(`[open-nami] [${progress.job}] ${progress.currentFile}`)
           }
         },
       })
-      console.log(`✓ downloaded ${res.downloadedCount} media items to ${res.outputDir}`)
+      if (res.errors.length > 0) {
+        for (const err of res.errors) {
+          console.error(`✗ ${err}`)
+        }
+      }
+      if (controller.signal.aborted) {
+        process.exit(130)
+      }
+      if (res.success) {
+        console.log(`✓ downloaded ${res.downloadedCount} media items to ${res.outputDir}`)
+      }
       process.exit(res.success ? 0 : 1)
     } catch (err: any) {
       console.error(`open-nami error: ${err.message || String(err)}`)
       process.exit(1)
+    } finally {
+      process.removeListener('SIGINT', onSigint)
+      defaultTaskManager.close()
+    }
+  }
+
+  if (initialInput && cliPlatform) {
+    const resolved = resolveDirectDownloadProfile(initialInput, cliPlatform)
+    if (resolved.profile.cleanUrl) {
+      initialInput = resolved.profile.cleanUrl
     }
   }
 
@@ -704,7 +821,7 @@ async function main() {
       <App
         initialInput={initialInput}
         initialChoice={initialChoice}
-        initialThemeMode={themeMode}
+        initialThemeMode={effectiveThemeMode}
         outputDir={outputDir}
         since={since}
         until={until}

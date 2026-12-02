@@ -58,7 +58,20 @@ export async function loadArchive(destDir: string): Promise<Set<string>> {
   return archive
 }
 
-export async function saveArchive(destDir: string, archive: Set<string>): Promise<void> {
+function toYtDlpExtractor(platform?: string): string {
+  const lower = platform?.trim().toLowerCase()
+  if (lower === 'x') return 'twitter'
+  if (lower === 'instagram' || lower === 'tiktok' || lower === 'facebook' || lower === 'twitter') {
+    return lower
+  }
+  return 'generic'
+}
+
+export async function saveArchive(
+  destDir: string,
+  archive: Set<string>,
+  platform?: string,
+): Promise<void> {
   const archivePath = path.join(destDir, ARCHIVE_FILENAME)
   const tmpPath = `${archivePath}.tmp`
   try {
@@ -66,17 +79,46 @@ export async function saveArchive(destDir: string, archive: Set<string>): Promis
     await fsPromises.rename(tmpPath, archivePath)
   } catch {}
 
-  // Synchronize cross-engine text archives for yt-dlp & fallback engine deduplication
-  const textPaths = [
-    path.join(destDir, YTDLP_ARCHIVE_FILENAME),
-    path.join(destDir, TEXT_ARCHIVE_FILENAME),
-  ]
-  const content = [...archive].map(id => `${id}\n`).join('')
-  for (const tPath of textPaths) {
+  const textArchivePath = path.join(destDir, TEXT_ARCHIVE_FILENAME)
+  const textContent = [...archive].map(id => `${id}\n`).join('')
+  try {
+    await fsPromises.writeFile(textArchivePath, textContent, 'utf-8')
+  } catch {}
+
+  // Preserve existing two-token `<extractor> <id>` entries in archive_yt-dlp.txt
+  // and only append newly recorded IDs in yt-dlp's required two-token format.
+  const ytdlpPath = path.join(destDir, YTDLP_ARCHIVE_FILENAME)
+  try {
+    const existingLines: string[] = []
+    const existingIds = new Set<string>()
     try {
-      await fsPromises.writeFile(tPath, content, 'utf-8')
+      const existingRaw = await fsPromises.readFile(ytdlpPath, 'utf-8')
+      for (const rawLine of existingRaw.split(/\r?\n/)) {
+        if (!rawLine.trim()) continue
+        existingLines.push(rawLine)
+        const trimmed = rawLine.trim()
+        if (!trimmed.startsWith('#')) {
+          const parts = trimmed.split(/\s+/)
+          const existingId = parts[parts.length - 1]
+          if (existingId) existingIds.add(existingId)
+        }
+      }
     } catch {}
-  }
+
+    const extractor = toYtDlpExtractor(platform)
+    const addedLines: string[] = []
+    for (const id of archive) {
+      const cleanId = String(id).trim()
+      if (!cleanId || existingIds.has(cleanId)) continue
+      existingIds.add(cleanId)
+      addedLines.push(`${extractor} ${cleanId.replace(/\s+/g, '_')}`)
+    }
+
+    if (addedLines.length > 0 || existingLines.length > 0) {
+      const nextContent = `${[...existingLines, ...addedLines].join('\n')}\n`
+      await fsPromises.writeFile(ytdlpPath, nextContent, 'utf-8')
+    }
+  } catch {}
 }
 
 
@@ -325,6 +367,7 @@ export async function downloadMediaStream(
           downloadedCount: downloaded,
           skippedCount: skipped,
           currentFile: finalFilename,
+          filePath: finalPath,
           statusText: `Saved: ${finalFilename}`,
           itemId: item.id,
         })
@@ -357,7 +400,7 @@ export async function downloadMediaStream(
   await Promise.all(workers)
 
   for (const [d, arch] of dirArchives.entries()) {
-    await saveArchive(d, arch)
+    await saveArchive(d, arch, options.defaultPlatform)
   }
 
   return {downloaded, skipped, errors}

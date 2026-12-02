@@ -325,4 +325,42 @@ test('MediaLedger hasMedia supports case-insensitive author and compound id matc
   ledger.close()
 })
 
+test('MediaLedger hasMedia scopes by author and rejects multi-digit substring collisions in SQLite and fallback', () => {
+  for (const forceFallback of [false, true]) {
+    const ledger = new MediaLedger(':memory:', forceFallback)
+
+    ledger.recordMedia({
+      id: 'ABC_10',
+      platform: 'instagram',
+      author: 'alice',
+      url: 'https://example.com/ABC_10.jpg',
+      filename: 'ABC_10.jpg',
+      filePath: '/tmp/alice/ABC_10.jpg',
+      downloadedAt: new Date().toISOString(),
+    })
+
+    ledger.recordMedia({
+      id: 'post_12345',
+      platform: 'instagram',
+      author: 'alice',
+      url: 'https://example.com/post_12345.jpg',
+      filename: 'post_12345.jpg',
+      filePath: '/tmp/alice/post_12345.jpg',
+      downloadedAt: new Date().toISOString(),
+    })
+
+    // Multi-digit prefix/substring IDs must not collide
+    assert.equal(ledger.hasMedia('ABC_1', 'instagram', 'alice'), false)
+    assert.equal(ledger.hasMedia('ABC_10', 'instagram', 'alice'), true)
+    assert.equal(ledger.hasMedia('post_123', 'instagram', 'alice'), false)
+    assert.equal(ledger.hasMedia('post_12345', 'instagram', 'alice'), true)
+
+    // Same platform, different creator must not collide
+    assert.equal(ledger.hasMedia('ABC_10', 'instagram', 'bob'), false)
+    assert.equal(ledger.hasMedia('post_12345', 'instagram', 'bob'), false)
+
+    ledger.close()
+  }
+})
+
 

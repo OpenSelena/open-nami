@@ -33,7 +33,13 @@ async function defaultCheckBinary(bin: 'gallery-dl' | 'yt-dlp' | 'ffmpeg'): Prom
         await execFileAsync(resolved.command, [...resolved.baseArgs, versionFlag], { timeout: 3000 })
         return true
       } catch {
-        return false
+        const moduleName = bin === 'gallery-dl' ? 'gallery_dl' : 'yt_dlp'
+        try {
+          await execFileAsync('python3', ['-m', moduleName, versionFlag], { timeout: 3000 })
+          return true
+        } catch {
+          return false
+        }
       }
     }
     return false

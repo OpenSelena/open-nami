@@ -7,7 +7,7 @@ import {FramedInput} from '../framed-input.js'
 import {TextInput} from '../text-input.js'
 import {ProgressBar} from '../progress-bar.js'
 import {runBatchQueue, parseBatchContent, type BatchItem, type BatchQueueResult} from '../../lib/batch.js'
-import {resolveDefaultDownloadDir} from '../../lib/engines/dispatcher.js'
+import {resolveDownloadBaseDir} from '../../lib/engines/dispatcher.js'
 import {resolveDateFilter, parseLimit} from '../../lib/engines/filters.js'
 import {revealInFileManager} from '../../lib/reveal.js'
 import type {ClickTarget} from '../../lib/click-map.js'
@@ -39,6 +39,22 @@ const LIMIT_PRESETS: Array<number | 'custom' | undefined> = [undefined, 10, 24, 
 
 export function extractBatchLinesFromInput(rawText: string): string[] {
   return Array.from(new Set(parseBatchContent(rawText)))
+}
+
+export function formatBatchDoneBanner(result: Pick<BatchQueueResult, 'total' | 'succeeded' | 'failed'>): {
+  color: 'red' | 'yellow' | undefined
+  text: string
+} {
+  if (result.failed > 0 && result.succeeded === 0) {
+    return {color: 'red', text: `✗ Failed all ${result.total} profile(s)`}
+  }
+  if (result.failed > 0) {
+    return {
+      color: 'yellow',
+      text: `⚠ Processed ${result.succeeded} of ${result.total} profile(s) (${result.failed} failed)`,
+    }
+  }
+  return {color: undefined, text: `✓ Successfully processed ${result.total} profile(s)`}
 }
 
 export function BatchView({
@@ -240,8 +256,7 @@ export function BatchView({
         return
       }
       if (input === 'o' || input === 'O') {
-        const target = outputDir || resolveDefaultDownloadDir('instagram', 'batch')
-        revealInFileManager(target)
+        revealInFileManager(resolveDownloadBaseDir(outputDir))
         return
       }
       return
@@ -494,8 +509,7 @@ export function BatchView({
         match: 'Open Downloads Folder',
         padX: 2,
         action: () => {
-          const target = outputDir || resolveDefaultDownloadDir('instagram', 'batch')
-          revealInFileManager(target)
+          revealInFileManager(resolveDownloadBaseDir(outputDir))
         },
       })
       targets.push({
@@ -813,12 +827,14 @@ export function BatchView({
         </Panel>
       )}
 
-      {phase === 'done' && result && (
-        <Panel title="Batch Queue Completed" width={panelWidth}>
-          <Box flexDirection="column" paddingY={1}>
-            <Text bold color={theme.primary}>
-              ✓ Successfully processed {result.total} profile(s)
-            </Text>
+      {phase === 'done' && result && (() => {
+        const banner = formatBatchDoneBanner(result)
+        return (
+          <Panel title="Batch Queue Completed" width={panelWidth}>
+            <Box flexDirection="column" paddingY={1}>
+              <Text bold color={banner.color ?? theme.primary}>
+                {banner.text}
+              </Text>
             <Gap />
             <Text color={theme.gray} dimColor={theme.dimSecondary}>
               • Successful accounts: {result.succeeded}
@@ -844,7 +860,8 @@ export function BatchView({
             </Box>
           </Box>
         </Panel>
-      )}
+        )
+      })()}
     </Box>
   )
 }

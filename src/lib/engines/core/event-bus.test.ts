@@ -5,18 +5,18 @@ import { EngineEventBus } from './event-bus.js'
 test('EngineEventBus emits and receives typed events', () => {
   const bus = new EngineEventBus()
   let received = false
-  const unsubscribe = bus.on('rate_limit:encountered', payload => {
-    assert.equal(payload.platform, 'instagram')
-    assert.equal(payload.retryAfterMs, 3000)
+  const unsubscribe = bus.on('job:progress', payload => {
+    assert.equal(payload.job, 'instagram Photos')
+    assert.equal(payload.downloadedCount, 3)
     received = true
   })
 
-  bus.emit('rate_limit:encountered', { platform: 'instagram', retryAfterMs: 3000 })
+  bus.emit('job:progress', { job: 'instagram Photos', downloadedCount: 3, skippedCount: 0, statusText: 'Saved: 1.jpg' })
   assert.equal(received, true)
 
   received = false
   unsubscribe()
-  bus.emit('rate_limit:encountered', { platform: 'instagram', retryAfterMs: 3000 })
+  bus.emit('job:progress', { job: 'instagram Photos', downloadedCount: 4, skippedCount: 0, statusText: 'Saved: 2.jpg' })
   assert.equal(received, false)
 })
 
@@ -43,14 +43,14 @@ test('EngineEventBus removeAllListeners removes listeners for specific event', (
   bus.on('job:error', () => {
     calledA++
   })
-  bus.on('item:download:skip', () => {
+  bus.on('job:progress', () => {
     calledB++
   })
 
   bus.removeAllListeners('job:error')
 
   bus.emit('job:error', { error: 'err' })
-  bus.emit('item:download:skip', { item: { id: '1', url: 'http://example.com', filename: '1.jpg', extension: 'jpg', type: 'photo' }, reason: 'exists' })
+  bus.emit('job:progress', { job: 'Photos', downloadedCount: 1, skippedCount: 0, statusText: 'Saved: 1.jpg' })
 
   assert.equal(calledA, 0)
   assert.equal(calledB, 1)
@@ -64,14 +64,14 @@ test('EngineEventBus removeAllListeners removes all listeners when no event spec
   bus.on('job:error', () => {
     calledA++
   })
-  bus.on('item:download:skip', () => {
+  bus.on('job:progress', () => {
     calledB++
   })
 
   bus.removeAllListeners()
 
   bus.emit('job:error', { error: 'err' })
-  bus.emit('item:download:skip', { item: { id: '1', url: 'http://example.com', filename: '1.jpg', extension: 'jpg', type: 'photo' }, reason: 'exists' })
+  bus.emit('job:progress', { job: 'Photos', downloadedCount: 1, skippedCount: 0, statusText: 'Saved: 1.jpg' })
 
   assert.equal(calledA, 0)
   assert.equal(calledB, 0)

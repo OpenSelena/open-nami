@@ -26492,7 +26492,7 @@ var require_package = __commonJS({
   "package.json"(exports, module) {
     module.exports = {
       name: "open-nami",
-      version: "1.9.7",
+      version: "1.9.8",
       description: "Open Nami: terminal-first bulk social media profile downloader for Instagram, TikTok, Facebook & X.",
       type: "module",
       bin: {
@@ -26556,7 +26556,7 @@ var require_package = __commonJS({
 });
 
 // src/cli.tsx
-import { createRequire as createRequire3 } from "module";
+import { createRequire as createRequire4 } from "module";
 
 // node_modules/ink/build/render.js
 import { Stream } from "stream";
@@ -35934,6 +35934,9 @@ function ThemeProvider({ mode, children }) {
 function useTheme() {
   return (0, import_react35.useContext)(ThemeContext);
 }
+function isThemeMode(value) {
+  return typeof value === "string" && THEME_MODES.includes(value);
+}
 function nextThemeMode(mode) {
   return THEME_MODES[(THEME_MODES.indexOf(mode) + 1) % THEME_MODES.length];
 }
@@ -37318,6 +37321,13 @@ function mapProgIdToBrowserId(progId, commandOutput, platformOverride = "win32")
       engine: "firefox"
     };
   }
+  if (pLower.includes("librewolf") || cmd.includes("librewolf")) {
+    return {
+      id: "librewolf",
+      name: "LibreWolf",
+      engine: "firefox"
+    };
+  }
   if (pLower.startsWith("opera") || pLower.includes("opera") || cmd.includes("opera.exe")) {
     return {
       id: "opera",
@@ -37385,6 +37395,9 @@ function mapBundleIdToBrowserId(bundleId) {
   if (lower.includes("zen")) {
     return { id: "zen", name: "Zen Browser", engine: "firefox" };
   }
+  if (lower.includes("librewolf")) {
+    return { id: "librewolf", name: "LibreWolf", engine: "firefox" };
+  }
   if (lower.includes("opera")) {
     return { id: "opera", name: "Opera", engine: "opera" };
   }
@@ -37432,6 +37445,9 @@ function mapLinuxDesktopToBrowserId(desktopFile) {
   }
   if (lower.includes("zen")) {
     return { id: "zen", name: "Zen Browser", engine: "firefox" };
+  }
+  if (lower.includes("librewolf")) {
+    return { id: "librewolf", name: "LibreWolf", engine: "firefox" };
   }
   if (lower.includes("opera")) {
     return { id: "opera", name: "Opera", engine: "opera" };
@@ -37514,7 +37530,7 @@ function detectSystemDefaultBrowser(execFn, platformOverride) {
   if (detectedInfo) {
     const matched = allBrowsers.find((b) => b.id === detectedInfo.id);
     if (matched) {
-      if (detectedInfo.profileDir) {
+      if (!matched.available && detectedInfo.profileDir) {
         return {
           ...matched,
           profileDir: detectedInfo.profileDir,
@@ -37628,12 +37644,20 @@ function extractGeckoCookiesToNetscape(profileDir, platformDomains) {
       return null;
     }
     if (!DatabaseSync) return null;
-    const db = new DatabaseSync(tempDb, { open: true, readOnly: true });
-    const whereClauses = platformDomains.map(() => "host LIKE ?").join(" OR ");
-    const query = `SELECT host, path, isSecure, expiry, name, value, isHttpOnly FROM moz_cookies ${whereClauses ? `WHERE ${whereClauses}` : ""}`;
-    const stmt = db.prepare(query);
-    const rows = stmt.all(...platformDomains);
-    db.close();
+    let db = null;
+    let rows = [];
+    try {
+      db = new DatabaseSync(tempDb, { open: true, readOnly: true });
+      const whereClauses = platformDomains.map(() => "host LIKE ?").join(" OR ");
+      const query = `SELECT host, path, isSecure, expiry, name, value, isHttpOnly FROM moz_cookies ${whereClauses ? `WHERE ${whereClauses}` : ""}`;
+      const stmt = db.prepare(query);
+      rows = stmt.all(...platformDomains);
+    } finally {
+      try {
+        db?.close();
+      } catch {
+      }
+    }
     if (!rows || rows.length === 0) return null;
     const lines = ["# Netscape HTTP Cookie File"];
     for (const r of rows) {
@@ -37680,11 +37704,11 @@ function resolveBrowserCookieArg(browser) {
       const profileDir = detectedHelium?.profileDir;
       return profileDir ? `chrome:${profileDir}` : "chrome";
     }
-    if (lower === "zen") {
-      const detectedZen = listDetectedBrowsers().find((b) => b.id === "zen");
-      if (detectedZen?.profileDir) {
-        const geckoDir = findGeckoProfileDir(detectedZen.profileDir);
-        return geckoDir ? `firefox:${geckoDir}` : `firefox:${detectedZen.profileDir}`;
+    if (lower === "zen" || lower === "librewolf") {
+      const detectedGecko = listDetectedBrowsers().find((b) => b.id === lower);
+      if (detectedGecko?.profileDir) {
+        const geckoDir = findGeckoProfileDir(detectedGecko.profileDir);
+        return geckoDir ? `firefox:${geckoDir}` : `firefox:${detectedGecko.profileDir}`;
       }
       return "firefox";
     }
@@ -37698,8 +37722,8 @@ function resolveBrowserCookieArg(browser) {
     const profileDir = browser.profileDir || listDetectedBrowsers().find((b) => b.id === "helium")?.profileDir;
     return profileDir ? `chrome:${profileDir}` : "chrome";
   }
-  if (id === "zen") {
-    const profileDir = browser.profileDir || listDetectedBrowsers().find((b) => b.id === "zen")?.profileDir;
+  if (id === "zen" || id === "librewolf") {
+    const profileDir = browser.profileDir || listDetectedBrowsers().find((b) => b.id === id)?.profileDir;
     if (profileDir) {
       const geckoDir = findGeckoProfileDir(profileDir);
       return geckoDir ? `firefox:${geckoDir}` : `firefox:${profileDir}`;
@@ -37801,8 +37825,8 @@ function detectAvailableCookies(customDir) {
   const platforms = ["instagram", "tiktok", "facebook", "x"];
   return platforms.filter((p) => Boolean(findCookieFile(p, customDir)));
 }
-async function createSafeCookieCopy(masterPath) {
-  const userTempDir = path4.join(os5.homedir(), ".open-nami", "temp");
+async function createSafeCookieCopy(masterPath, tempDir) {
+  const userTempDir = tempDir ?? path4.join(os5.homedir(), ".open-nami", "temp");
   let targetDir = userTempDir;
   try {
     await fsPromises2.mkdir(userTempDir, { recursive: true, mode: 448 });
@@ -39627,6 +39651,7 @@ var TikTokExtractor = class {
 };
 
 // src/lib/engines/extractors/facebook.ts
+import { createHash } from "crypto";
 function decodeEscapedUrl(raw) {
   const sanitized = raw.replace(/[\r\n\t]/g, "").trim();
   try {
@@ -39647,7 +39672,8 @@ function decodeEscapedUrl(raw) {
     });
   }
 }
-function deriveFacebookMediaId(url, type, index) {
+function deriveFacebookMediaId(url, type, _index) {
+  let hashInput = url.split("?")[0] || url;
   try {
     const parsed = new URL(url);
     const fbid = parsed.searchParams.get("fbid");
@@ -39662,9 +39688,12 @@ function deriveFacebookMediaId(url, type, index) {
         return { id: `fb_${type}_${clean}`, filenameSuffix: `${type}_${clean}` };
       }
     }
+    const assetId = parsed.searchParams.get("id");
+    hashInput = assetId ? `${pathname}?id=${assetId}` : pathname;
   } catch {
   }
-  return { id: `fb_${type}_${index}`, filenameSuffix: `${type}_${index}` };
+  const hash = createHash("sha256").update(hashInput).digest("hex").slice(0, 16);
+  return { id: `fb_${type}_${hash}`, filenameSuffix: `${type}_${hash}` };
 }
 function extractFacebookMediaFromHtml(html, username, counters = { photoIndex: 1, videoIndex: 1 }) {
   const items = [];
@@ -39731,7 +39760,8 @@ function extractFacebookMediaFromHtml(html, username, counters = { photoIndex: 1
       counters.photoIndex++;
     }
   }
-  if (items.length === 0) {
+  const photoCount = items.filter((i) => i.type === "photo").length;
+  if (photoCount === 0) {
     const scontentRegex = /https:\/\/[^"'\s<>]*scontent[^"'\s<>]*\.(?:jpg|png|webp)[^"'\s<>]*/gi;
     let sMatch;
     while ((sMatch = scontentRegex.exec(html)) !== null) {
@@ -39959,30 +39989,6 @@ var FacebookExtractor = class {
   }
 };
 
-// src/lib/engines/core/plugin.ts
-var ExtractorPluginRegistry = class {
-  plugins = /* @__PURE__ */ new Map();
-  register(plugin) {
-    this.plugins.set(plugin.platform, plugin);
-  }
-  get(platform2) {
-    return this.plugins.get(platform2);
-  }
-  has(platform2) {
-    return this.plugins.has(platform2);
-  }
-  list() {
-    return Array.from(this.plugins.values());
-  }
-  findByUrl(url) {
-    return this.list().find((plugin) => plugin.canHandle(url));
-  }
-  clear() {
-    this.plugins.clear();
-  }
-};
-var defaultPluginRegistry = new ExtractorPluginRegistry();
-
 // src/lib/engines/extractors/index.ts
 function getExtractor(platform2) {
   switch (platform2) {
@@ -40105,7 +40111,15 @@ async function loadArchive(destDir) {
   }
   return archive;
 }
-async function saveArchive(destDir, archive) {
+function toYtDlpExtractor(platform2) {
+  const lower = platform2?.trim().toLowerCase();
+  if (lower === "x") return "twitter";
+  if (lower === "instagram" || lower === "tiktok" || lower === "facebook" || lower === "twitter") {
+    return lower;
+  }
+  return "generic";
+}
+async function saveArchive(destDir, archive, platform2) {
   const archivePath = path5.join(destDir, ARCHIVE_FILENAME);
   const tmpPath = `${archivePath}.tmp`;
   try {
@@ -40113,17 +40127,45 @@ async function saveArchive(destDir, archive) {
     await fsPromises4.rename(tmpPath, archivePath);
   } catch {
   }
-  const textPaths = [
-    path5.join(destDir, YTDLP_ARCHIVE_FILENAME),
-    path5.join(destDir, TEXT_ARCHIVE_FILENAME)
-  ];
-  const content = [...archive].map((id) => `${id}
+  const textArchivePath = path5.join(destDir, TEXT_ARCHIVE_FILENAME);
+  const textContent = [...archive].map((id) => `${id}
 `).join("");
-  for (const tPath of textPaths) {
+  try {
+    await fsPromises4.writeFile(textArchivePath, textContent, "utf-8");
+  } catch {
+  }
+  const ytdlpPath = path5.join(destDir, YTDLP_ARCHIVE_FILENAME);
+  try {
+    const existingLines = [];
+    const existingIds = /* @__PURE__ */ new Set();
     try {
-      await fsPromises4.writeFile(tPath, content, "utf-8");
+      const existingRaw = await fsPromises4.readFile(ytdlpPath, "utf-8");
+      for (const rawLine of existingRaw.split(/\r?\n/)) {
+        if (!rawLine.trim()) continue;
+        existingLines.push(rawLine);
+        const trimmed = rawLine.trim();
+        if (!trimmed.startsWith("#")) {
+          const parts = trimmed.split(/\s+/);
+          const existingId = parts[parts.length - 1];
+          if (existingId) existingIds.add(existingId);
+        }
+      }
     } catch {
     }
+    const extractor = toYtDlpExtractor(platform2);
+    const addedLines = [];
+    for (const id of archive) {
+      const cleanId = String(id).trim();
+      if (!cleanId || existingIds.has(cleanId)) continue;
+      existingIds.add(cleanId);
+      addedLines.push(`${extractor} ${cleanId.replace(/\s+/g, "_")}`);
+    }
+    if (addedLines.length > 0 || existingLines.length > 0) {
+      const nextContent = `${[...existingLines, ...addedLines].join("\n")}
+`;
+      await fsPromises4.writeFile(ytdlpPath, nextContent, "utf-8");
+    }
+  } catch {
   }
 }
 function sanitizeFilename(rawFilename, fallbackId, ext) {
@@ -40312,6 +40354,7 @@ async function downloadMediaStream(items, options) {
           downloadedCount: downloaded,
           skippedCount: skipped,
           currentFile: finalFilename,
+          filePath: finalPath,
           statusText: `Saved: ${finalFilename}`,
           itemId: item.id
         });
@@ -40340,7 +40383,7 @@ async function downloadMediaStream(items, options) {
   const workers = Array.from({ length: concurrency }, () => downloadWorker());
   await Promise.all(workers);
   for (const [d, arch] of dirArchives.entries()) {
-    await saveArchive(d, arch);
+    await saveArchive(d, arch, options.defaultPlatform);
   }
   return { downloaded, skipped, errors };
 }
@@ -40669,25 +40712,33 @@ async function downloadLatestGalleryDl(targetDir, signal, onStatus) {
   }
   throw new Error(`Could not download gallery-dl (${lastError?.message || "unknown error"}). Check your connection and try again.`);
 }
-async function ensureYtDlp(onStatus, signal) {
-  const binaryName = process.platform === "win32" ? "yt-dlp.exe" : "yt-dlp";
-  const local = path6.join(getOpenNamiBinDir(), binaryName);
-  if (await commandWorks(local, ["--version"])) return local;
-  if (await commandWorks("yt-dlp", ["--version"])) return "yt-dlp";
-  if (await commandWorks("python", ["-m", "yt_dlp", "--version"])) return "python";
-  if (await commandWorks("python3", ["-m", "yt_dlp", "--version"])) return "python3";
-  onStatus?.("first run: downloading standalone yt-dlp\u2026");
-  return await downloadLatestYtDlp(getOpenNamiBinDir(), signal, onStatus);
-}
-async function ensureGalleryDl(onStatus, signal) {
-  const binaryName = process.platform === "win32" ? "gallery-dl.exe" : "gallery-dl";
-  const local = path6.join(getOpenNamiBinDir(), binaryName);
-  if (await commandWorks(local, ["--version"])) return local;
-  if (await commandWorks("gallery-dl", ["--version"])) return "gallery-dl";
-  if (await commandWorks("python", ["-m", "gallery_dl", "--version"])) return "python";
-  if (await commandWorks("python3", ["-m", "gallery_dl", "--version"])) return "python3";
+async function ensureEngine(engine, onStatus, signal, options) {
+  const env3 = options?.env ?? process.env;
+  const checkCmd = options?.checkCmd ?? commandWorks;
+  const binDir = getOpenNamiBinDir(env3);
+  const binaryName = process.platform === "win32" ? `${engine}.exe` : engine;
+  const moduleName = engine === "yt-dlp" ? "yt_dlp" : "gallery_dl";
+  const customOverride = (engine === "yt-dlp" ? env3.YT_DLP_PATH || env3.YT_DLP_BINARY : env3.GALLERY_DL_PATH || env3.GALLERY_DL_BINARY)?.trim();
+  if (customOverride && await checkCmd(customOverride, ["--version"])) {
+    return customOverride;
+  }
+  const local = path6.join(binDir, binaryName);
+  if (await checkCmd(local, ["--version"])) return local;
+  if (await checkCmd(engine, ["--version"])) return engine;
+  if (await checkCmd("python", ["-m", moduleName, "--version"])) return "python";
+  if (await checkCmd("python3", ["-m", moduleName, "--version"])) return "python3";
+  if (engine === "yt-dlp") {
+    onStatus?.("first run: downloading standalone yt-dlp\u2026");
+    return await downloadLatestYtDlp(binDir, signal, onStatus);
+  }
   onStatus?.("first run: downloading standalone gallery-dl\u2026");
-  return await downloadLatestGalleryDl(getOpenNamiBinDir(), signal, onStatus);
+  return await downloadLatestGalleryDl(binDir, signal, onStatus);
+}
+async function ensureYtDlp(onStatus, signal, options) {
+  return ensureEngine("yt-dlp", onStatus, signal, options);
+}
+async function ensureGalleryDl(onStatus, signal, options) {
+  return ensureEngine("gallery-dl", onStatus, signal, options);
 }
 async function updateYtDlp(options) {
   const onStatus = options?.onStatus ?? (() => {
@@ -40811,6 +40862,20 @@ function resolveEngineCommand(engine, options = {}) {
     baseArgs: ["-m", moduleName]
   };
 }
+function buildResolvedEngineCommand(engine, ensuredCommand, findExe = findExecutable) {
+  const trimmed = ensuredCommand.trim();
+  if (trimmed === "python" || trimmed === "python3") {
+    const moduleName = engine === "gallery-dl" ? "gallery_dl" : "yt_dlp";
+    return {
+      command: findExe(trimmed) || trimmed,
+      baseArgs: ["-m", moduleName]
+    };
+  }
+  return {
+    command: trimmed,
+    baseArgs: []
+  };
+}
 
 // src/lib/engines/gallery-dl.ts
 var PHOTO_FILTER = "extension in ('jpg','jpeg','png','gif','webp','bmp','jfif','heic','avif','tiff','svg')";
@@ -40823,7 +40888,20 @@ var PLATFORM_SLEEP = {
   facebook: "1.0-1.8"
 };
 function buildGalleryDlArgs(options) {
-  const { destDir, subDir, platform: platform2, cleanUrl, username, cookiePath, cookiesFromBrowser, writeMetadata, abortAfterDuplicates } = options;
+  const {
+    destDir,
+    subDir,
+    platform: platform2,
+    cleanUrl,
+    username,
+    cookiePath,
+    cookiesFromBrowser,
+    writeMetadata,
+    limit,
+    since,
+    until,
+    abortAfterDuplicates
+  } = options;
   const args = [
     "-D",
     destDir,
@@ -40846,6 +40924,15 @@ function buildGalleryDlArgs(options) {
   ];
   if (abortAfterDuplicates && abortAfterDuplicates > 0) {
     args.push("--abort", String(abortAfterDuplicates));
+  }
+  if (since !== void 0 && !isNaN(since)) {
+    args.push("--date-after", String(Math.floor(since)));
+  }
+  if (until !== void 0 && !isNaN(until)) {
+    args.push("--date-before", String(Math.floor(until)));
+  }
+  if (limit !== void 0 && limit > 0) {
+    args.push("--range", `1-${Math.floor(limit)}`);
   }
   if (writeMetadata) {
     args.push("--write-metadata");
@@ -40892,6 +40979,9 @@ function buildGalleryDlArgs(options) {
   return args;
 }
 async function runGalleryDl(options) {
+  if (options.limit === 0) {
+    return { success: true, downloaded: 0, skipped: 0 };
+  }
   const { profile, targetDir, subDir, cookiePath, onProgress } = options;
   const destDir = subDir === "All" ? targetDir : path8.join(targetDir, subDir);
   await fs10.mkdir(destDir, { recursive: true });
@@ -40904,6 +40994,9 @@ async function runGalleryDl(options) {
     cookiePath,
     cookiesFromBrowser: options.cookiesFromBrowser,
     writeMetadata: options.writeMetadata,
+    limit: options.limit,
+    since: options.since,
+    until: options.until,
     abortAfterDuplicates: options.abortAfterDuplicates
   });
   let downloadedCount = 0;
@@ -40927,7 +41020,7 @@ async function runGalleryDl(options) {
       error: err.message || String(err)
     };
   }
-  const engineCmd = engineCmdStr.includes(path8.sep) ? { command: engineCmdStr, baseArgs: [] } : resolveEngineCommand("gallery-dl");
+  const engineCmd = buildResolvedEngineCommand("gallery-dl", engineCmdStr);
   const fullArgs = [...engineCmd.baseArgs, ...args];
   return new Promise((resolve) => {
     onProgress?.({
@@ -40956,13 +41049,15 @@ async function runGalleryDl(options) {
         });
       } else if (trimmed.match(/\.(jpe?g|png|gif|webp|bmp|jfif|heic|avif|tiff|svg|mp4|mov|webm|mkv|avi|flv|m4v)$/i) || trimmed.includes(path8.sep)) {
         downloadedCount++;
-        const filename = path8.basename(trimmed);
+        const resolvedPath = path8.isAbsolute(trimmed) ? trimmed : path8.join(destDir, trimmed);
+        const filename = path8.basename(resolvedPath);
         onProgress?.({
           job: subDir,
           downloadedCount,
           skippedCount,
           currentFile: filename,
-          statusText: `Downloaded: ${filename}`
+          filePath: resolvedPath,
+          statusText: `Saved: ${filename}`
         });
       }
     };
@@ -41011,8 +41106,11 @@ import path9 from "path";
 import fs11 from "fs/promises";
 var YTDLP_ARCHIVE = "archive_yt-dlp.txt";
 var UA2 = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+function formatYtDlpDate(epochSeconds) {
+  return new Date(Math.floor(epochSeconds) * 1e3).toISOString().slice(0, 10).replace(/-/g, "");
+}
 function buildYtDlpArgs(options) {
-  const { destDir, platform: platform2, cleanUrl, cookiePath, cookiesFromBrowser, writeMetadata } = options;
+  const { destDir, platform: platform2, cleanUrl, cookiePath, cookiesFromBrowser, writeMetadata, limit, since, until } = options;
   const args = [
     "-o",
     path9.join(destDir, "%(title).150B [%(id)s].%(ext)s"),
@@ -41033,6 +41131,15 @@ function buildYtDlpArgs(options) {
     "--impersonate",
     "chrome"
   ];
+  if (since !== void 0 && !isNaN(since)) {
+    args.push("--dateafter", formatYtDlpDate(since));
+  }
+  if (until !== void 0 && !isNaN(until)) {
+    args.push("--datebefore", formatYtDlpDate(until));
+  }
+  if (limit !== void 0 && limit > 0) {
+    args.push("--max-downloads", String(Math.floor(limit)));
+  }
   if (platform2 === "tiktok") {
     args.push("--sleep-requests", "0.5:1.2", "--retry-sleep", "429:exp=5:30");
   } else if (platform2 === "instagram") {
@@ -41053,6 +41160,9 @@ function buildYtDlpArgs(options) {
   return args;
 }
 async function runYtDlp(options) {
+  if (options.limit === 0) {
+    return { success: true, downloaded: 0, skipped: 0 };
+  }
   const { profile, targetDir, cookiePath, onProgress } = options;
   const destDir = path9.join(targetDir, "Videos");
   await fs11.mkdir(destDir, { recursive: true });
@@ -41062,7 +41172,10 @@ async function runYtDlp(options) {
     cleanUrl: profile.cleanUrl,
     cookiePath,
     cookiesFromBrowser: options.cookiesFromBrowser,
-    writeMetadata: options.writeMetadata
+    writeMetadata: options.writeMetadata,
+    limit: options.limit,
+    since: options.since,
+    until: options.until
   });
   let downloadedCount = 0;
   let skippedCount = 0;
@@ -41085,7 +41198,7 @@ async function runYtDlp(options) {
       error: err.message || String(err)
     };
   }
-  const engineCmd = engineCmdStr.includes(path9.sep) ? { command: engineCmdStr, baseArgs: [] } : resolveEngineCommand("yt-dlp");
+  const engineCmd = buildResolvedEngineCommand("yt-dlp", engineCmdStr);
   const fullArgs = [...engineCmd.baseArgs, ...args];
   return new Promise((resolve) => {
     onProgress?.({
@@ -41099,6 +41212,8 @@ async function runYtDlp(options) {
       stdio: ["ignore", "pipe", "pipe"],
       signal: options.signal
     });
+    let currentDestPath;
+    let currentFilename;
     const handleLine = (line) => {
       const trimmed = line.trim();
       if (!trimmed) return;
@@ -41112,21 +41227,31 @@ async function runYtDlp(options) {
         });
       } else if (trimmed.includes("[download] Destination:")) {
         const dest = trimmed.replace("[download] Destination:", "").trim();
-        const filename = path9.basename(dest);
+        currentDestPath = path9.isAbsolute(dest) ? dest : path9.join(destDir, dest);
+        currentFilename = path9.basename(currentDestPath);
         onProgress?.({
           job: "Videos",
           downloadedCount,
           skippedCount,
-          currentFile: filename,
-          statusText: `Downloading: ${filename}`
+          currentFile: currentFilename,
+          filePath: currentDestPath,
+          statusText: `Downloading: ${currentFilename}`
         });
+      } else if (trimmed.startsWith('[Merger] Merging formats into "') && trimmed.endsWith('"')) {
+        const dest = trimmed.slice('[Merger] Merging formats into "'.length, -1);
+        currentDestPath = path9.isAbsolute(dest) ? dest : path9.join(destDir, dest);
+        currentFilename = path9.basename(currentDestPath);
       } else if (trimmed.includes("100% of")) {
         downloadedCount++;
+        const idMatch = currentFilename?.match(/\[([^\]]+)\]\.[^.]+$/);
         onProgress?.({
           job: "Videos",
           downloadedCount,
           skippedCount,
-          statusText: `Completed ${downloadedCount} videos`
+          currentFile: currentFilename,
+          filePath: currentDestPath,
+          itemId: idMatch?.[1],
+          statusText: currentFilename ? `Saved: ${currentFilename}` : `Completed ${downloadedCount} videos`
         });
       } else if (trimmed.startsWith("ERROR:")) {
         errorOutput += trimmed + "\n";
@@ -41150,11 +41275,12 @@ async function runYtDlp(options) {
     child.on("close", (code) => {
       if (stdoutBuffer) handleLine(stdoutBuffer);
       if (stderrBuffer) handleLine(stderrBuffer);
+      const ok = code === 0 || code === 101 || downloadedCount > 0;
       resolve({
-        success: code === 0 || downloadedCount > 0,
+        success: ok,
         downloaded: downloadedCount,
         skipped: skippedCount,
-        error: code !== 0 && downloadedCount === 0 ? errorOutput.slice(-300) : void 0
+        error: !ok ? errorOutput.slice(-300) : void 0
       });
     });
     child.on("error", (err) => {
@@ -41171,6 +41297,7 @@ async function runYtDlp(options) {
 // src/lib/engines/storage/disk-sync.ts
 import fs13 from "fs";
 import path12 from "path";
+import { createRequire as createRequire2 } from "module";
 
 // src/lib/engines/core/download-dirs.ts
 import path11 from "path";
@@ -41537,6 +41664,7 @@ function parseProfileInput(input) {
 }
 
 // src/lib/engines/storage/disk-sync.ts
+var require3 = createRequire2(import.meta.url);
 var IMAGE_EXTS = /* @__PURE__ */ new Set([".jpg", ".jpeg", ".png", ".webp", ".heic", ".gif"]);
 var VIDEO_EXTS = /* @__PURE__ */ new Set([".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"]);
 var AUDIO_EXTS = /* @__PURE__ */ new Set([".mp3", ".m4a", ".wav", ".aac"]);
@@ -41624,6 +41752,30 @@ function extractArchiveItemIds(dir) {
           const id = parts[parts.length - 1];
           if (id) ids.add(id);
         }
+      } else if (base === "archive_gallery-dl.sqlite3") {
+        let gdlDb = null;
+        try {
+          const { DatabaseSync } = require3("node:sqlite");
+          gdlDb = new DatabaseSync(filePath, { readOnly: true });
+          const rows = gdlDb.prepare("SELECT entry FROM archive").all();
+          for (const row of rows) {
+            const entry = row.entry ? String(row.entry).trim() : "";
+            if (!entry) continue;
+            ids.add(entry);
+            const catMatch = entry.match(/^(?:instagram|tiktok|twitter|facebook|x)(.+)$/i);
+            if (catMatch?.[1]) {
+              const stripped = catMatch[1];
+              ids.add(stripped);
+              const extMatch = stripped.match(/^(.+)\.[a-z0-9]{2,5}$/i);
+              if (extMatch?.[1]) ids.add(extMatch[1]);
+            }
+          }
+        } finally {
+          try {
+            gdlDb?.close();
+          } catch {
+          }
+        }
       }
     } catch {
     }
@@ -41642,6 +41794,7 @@ function extractArchiveItemIds(dir) {
     parseArchiveFile(path12.join(cDir, ".open-nami-archive.json"));
     parseArchiveFile(path12.join(cDir, "archive.txt"));
     parseArchiveFile(path12.join(cDir, "archive_yt-dlp.txt"));
+    parseArchiveFile(path12.join(cDir, "archive_gallery-dl.sqlite3"));
   }
   return Array.from(ids);
 }
@@ -41774,10 +41927,29 @@ var EngineEventBus = class {
 import fs14 from "fs";
 import path13 from "path";
 import os9 from "os";
-import { createRequire as createRequire2 } from "module";
-var require3 = createRequire2(import.meta.url);
+import { createRequire as createRequire3 } from "module";
+var require4 = createRequire3(import.meta.url);
 function escapeSqliteLike(input) {
   return input.replace(/([%_\\])/g, "\\$1");
+}
+function matchesStemOrExact(candidate, targetLower) {
+  if (!candidate) return false;
+  const lower = candidate.toLowerCase();
+  if (lower === targetLower) return true;
+  if (!lower.startsWith(`${targetLower}.`)) return false;
+  const ext = lower.slice(targetLower.length + 1);
+  return ext.length > 0 && !ext.includes(".");
+}
+function matchesScopedRecord(record, idLower) {
+  if (record.id) {
+    const recIdLower = record.id.toLowerCase();
+    if (recIdLower === idLower) return true;
+    const lastColon = recIdLower.lastIndexOf(":");
+    if (lastColon !== -1 && matchesStemOrExact(recIdLower.slice(lastColon + 1), idLower)) {
+      return true;
+    }
+  }
+  return matchesStemOrExact(record.filename, idLower);
 }
 var MediaLedger = class {
   db = null;
@@ -41805,7 +41977,7 @@ var MediaLedger = class {
       if (resolvedPath !== ":memory:") {
         fs14.mkdirSync(path13.dirname(resolvedPath), { recursive: true });
       }
-      const { DatabaseSync } = require3("node:sqlite");
+      const { DatabaseSync } = require4("node:sqlite");
       this.db = new DatabaseSync(resolvedPath);
       if (resolvedPath !== ":memory:") {
         try {
@@ -41921,41 +42093,63 @@ var MediaLedger = class {
     return syncDiskProfilesToLedger(this, customBaseDir);
   }
   hasMedia(id, platform2, username) {
+    if (!id) return false;
+    const idLower = id.toLowerCase();
+    const platformLower = platform2?.toLowerCase();
+    const authorLower = username?.toLowerCase();
     if (this.isFallback || !this.db) {
-      const idLower = id.toLowerCase();
-      for (const [key] of this.inMemoryFallback.media.entries()) {
-        if (key.toLowerCase() === idLower) return true;
-        if (platform2 && username) {
-          const compound = `${platform2.toLowerCase()}:${username.toLowerCase()}:${idLower}`;
-          if (key.toLowerCase() === compound) return true;
+      if (platformLower && authorLower) {
+        for (const record of this.inMemoryFallback.media.values()) {
+          if (record.platform?.toLowerCase() === platformLower && record.author?.toLowerCase() === authorLower && matchesScopedRecord(record, idLower)) {
+            return true;
+          }
         }
+        return false;
       }
-      for (const record of this.inMemoryFallback.media.values()) {
-        if (record.filename && record.filename.toLowerCase() === idLower) {
-          if (!platform2 || record.platform.toLowerCase() === platform2.toLowerCase()) {
-            return true;
-          }
-        }
-        if (record.id && record.id.toLowerCase().includes(idLower)) {
-          if (!platform2 || record.platform.toLowerCase() === platform2.toLowerCase()) {
-            return true;
-          }
+      for (const [key, record] of this.inMemoryFallback.media.entries()) {
+        if (platformLower && record.platform?.toLowerCase() !== platformLower) continue;
+        if (key.toLowerCase() === idLower || record.id?.toLowerCase() === idLower) {
+          return true;
         }
       }
       return false;
     }
-    const stmt = this.db.prepare("SELECT 1 FROM media_ledger WHERE id = ? COLLATE NOCASE");
-    if (stmt.get(id)) return true;
     if (platform2 && username) {
-      const compoundKey = `${platform2.toLowerCase()}:${username.toLowerCase()}:${id}`;
-      if (stmt.get(compoundKey)) return true;
       const escaped = escapeSqliteLike(id);
-      const fileStmt = this.db.prepare(
-        "SELECT 1 FROM media_ledger WHERE (filename = ? COLLATE NOCASE OR id LIKE ? ESCAPE '\\') AND platform = ? COLLATE NOCASE"
+      const compoundKey = `${platformLower}:${authorLower}:${id}`;
+      const stmt2 = this.db.prepare(`
+        SELECT id, filename FROM media_ledger
+        WHERE platform = ? COLLATE NOCASE
+          AND author = ? COLLATE NOCASE
+          AND (
+            id = ? COLLATE NOCASE
+            OR id = ? COLLATE NOCASE
+            OR id LIKE ? ESCAPE '\\'
+            OR id LIKE ? ESCAPE '\\'
+            OR filename = ? COLLATE NOCASE
+            OR filename LIKE ? ESCAPE '\\'
+          )
+      `);
+      const rows = stmt2.all(
+        platform2,
+        username,
+        id,
+        compoundKey,
+        `%:${escaped}`,
+        `%:${escaped}.%`,
+        id,
+        `${escaped}.%`
       );
-      if (fileStmt.get(id, `%${escaped}%`, platform2)) return true;
+      return rows.some((row) => matchesScopedRecord(row, idLower));
     }
-    return false;
+    if (platform2) {
+      const stmt2 = this.db.prepare(
+        "SELECT 1 FROM media_ledger WHERE id = ? COLLATE NOCASE AND platform = ? COLLATE NOCASE"
+      );
+      return Boolean(stmt2.get(id, platform2));
+    }
+    const stmt = this.db.prepare("SELECT 1 FROM media_ledger WHERE id = ? COLLATE NOCASE");
+    return Boolean(stmt.get(id));
   }
   recordMedia(media) {
     if (this.isFallback || !this.db) {
@@ -42231,6 +42425,11 @@ async function cleanupEmptyCategoryDirs(targetDir) {
               }
             } catch {
             }
+          } else if (entry === "archive_gallery-dl.sqlite3") {
+            if (extractArchiveItemIds(fullPath).length > 0) {
+              hasArchiveIds = true;
+              break;
+            }
           }
         }
         if (!hasArchiveIds) {
@@ -42250,52 +42449,25 @@ async function cleanupEmptyCategoryDirs(targetDir) {
 }
 var TaskManager = class {
   events;
-  ledger;
-  plugins;
-  constructor(eventBus, ledger, plugins) {
+  _ledger;
+  constructor(eventBus, ledger) {
     this.events = eventBus || new EngineEventBus();
-    this.ledger = ledger || new MediaLedger();
-    this.plugins = plugins || defaultPluginRegistry;
+    this._ledger = ledger;
   }
-  async execute(options) {
-    const { profile, choice } = options;
-    const targetDir = options.outputDir || resolveDefaultDownloadDir(profile.platform, profile.username);
-    this.events.emit("job:start", { profile, choice, outputDir: targetDir });
-    let downloadedCount = 0;
-    let skippedCount = 0;
-    const errors = [];
-    if (options.runnerOverrides?.nativeRunner) {
-      const subDir = choice === "all" ? "All" : choice.charAt(0).toUpperCase() + choice.slice(1);
-      const runRes = await options.runnerOverrides.nativeRunner(subDir);
-      downloadedCount += runRes.downloaded;
-      skippedCount += runRes.skipped;
-      if (!runRes.success) errors.push(runRes.error || "Execution failed");
+  get ledger() {
+    if (!this._ledger) {
+      this._ledger = new MediaLedger();
     }
-    await cleanupEmptyCategoryDirs(targetDir);
-    const result = {
-      success: errors.length === 0,
-      downloadedCount,
-      skippedCount,
-      errors,
-      outputDir: targetDir
-    };
-    if (!options.noTrack && (result.success || result.downloadedCount > 0)) {
-      const diskStats = countMediaFilesInDir(targetDir);
-      const existing = this.ledger.getTrackedProfile(profile.platform, profile.username);
-      const finalCount = diskStats.count > 0 ? diskStats.count : (existing?.mediaCount || 0) + result.downloadedCount;
-      this.ledger.trackProfile({
-        platform: profile.platform,
-        username: profile.username,
-        profileUrl: profile.cleanUrl || `https://${profile.platform}.com/${profile.username}`,
-        targetDir,
-        choice: choice === "all" && diskStats.choice ? diskStats.choice : choice,
-        lastPulledAt: (/* @__PURE__ */ new Date()).toISOString(),
-        mediaCount: finalCount,
-        status: errors.length === 0 ? "ok" : "partial"
-      });
+    return this._ledger;
+  }
+  hasInitializedLedger() {
+    return Boolean(this._ledger);
+  }
+  close() {
+    if (this._ledger) {
+      this._ledger.close();
+      this._ledger = void 0;
     }
-    this.events.emit("job:complete", { result });
-    return result;
   }
 };
 var defaultTaskManager = new TaskManager();
@@ -42381,7 +42553,8 @@ async function dispatchDownload(options) {
   };
   const handleProgress = (progress) => {
     defaultTaskManager.events.emit("job:progress", progress);
-    if (progress.currentFile && progress.statusText?.startsWith("Saved:")) {
+    if (progress.currentFile && (progress.statusText?.startsWith("Saved:") || progress.statusText?.startsWith("Downloaded:"))) {
+      const resolvedFilePath = progress.filePath || path15.join(targetDir, progress.currentFile);
       try {
         if (progress.itemId) {
           activeLedger.recordMedia({
@@ -42390,7 +42563,7 @@ async function dispatchDownload(options) {
             author: profile.username,
             url: profile.cleanUrl || "",
             filename: progress.currentFile,
-            filePath: path15.join(targetDir, progress.currentFile),
+            filePath: resolvedFilePath,
             downloadedAt: (/* @__PURE__ */ new Date()).toISOString()
           });
         }
@@ -42400,13 +42573,32 @@ async function dispatchDownload(options) {
           author: profile.username,
           url: profile.cleanUrl || "",
           filename: progress.currentFile,
-          filePath: path15.join(targetDir, progress.currentFile),
+          filePath: resolvedFilePath,
           downloadedAt: (/* @__PURE__ */ new Date()).toISOString()
         });
       } catch {
       }
     }
     onProgress?.(progress);
+  };
+  const syncCreatorArchivesToLedger = () => {
+    try {
+      const archiveIds = extractArchiveItemIds(targetDir);
+      if (archiveIds.length === 0) return;
+      const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+      activeLedger.recordMediaBatch(
+        archiveIds.map((id) => ({
+          id: `${profile.platform.toLowerCase()}:${profile.username.toLowerCase()}:${id}`,
+          platform: profile.platform,
+          author: profile.username,
+          url: profile.cleanUrl || "",
+          filename: "",
+          filePath: "",
+          downloadedAt: nowIso
+        }))
+      );
+    } catch {
+    }
   };
   try {
     const jobs = [];
@@ -42449,7 +42641,6 @@ async function dispatchDownload(options) {
           limit: remainingLimit,
           initialCursor,
           earlyExitThreshold: options.earlyExitThreshold,
-          isKnownMedia: (id) => activeLedger.hasMedia(id),
           onCheckpoint: async (key, val) => {
             if (val) {
               currentCursors[key] = val;
@@ -42507,7 +42698,11 @@ async function dispatchDownload(options) {
       }
     };
     const runNative = options.runnerOverrides?.nativeRunner ?? defaultRunNative;
-    const runGdl = (subDir) => {
+    const runGdl = async (subDir) => {
+      const remainingLimit = globalLimit !== void 0 ? Math.max(0, globalLimit - totalDownloaded) : void 0;
+      if (remainingLimit === 0) {
+        return { success: true, downloaded: 0, skipped: 0 };
+      }
       const runnerOpts = {
         profile,
         targetDir,
@@ -42516,12 +42711,23 @@ async function dispatchDownload(options) {
         cookiesFromBrowser,
         signal: options.signal,
         writeMetadata: options.writeMetadata,
+        limit: remainingLimit,
+        since: sinceSeconds,
+        until: untilSeconds,
         abortAfterDuplicates: options.earlyExitThreshold,
         onProgress: handleProgress
       };
-      return options.runnerOverrides?.gdlRunner ? options.runnerOverrides.gdlRunner(subDir, runnerOpts) : runGalleryDl(runnerOpts);
+      const gdlRes = options.runnerOverrides?.gdlRunner ? await options.runnerOverrides.gdlRunner(subDir, runnerOpts) : await runGalleryDl(runnerOpts);
+      if (gdlRes.downloaded > 0 || gdlRes.skipped > 0) {
+        syncCreatorArchivesToLedger();
+      }
+      return gdlRes;
     };
-    const runYt = () => {
+    const runYt = async () => {
+      const remainingLimit = globalLimit !== void 0 ? Math.max(0, globalLimit - totalDownloaded) : void 0;
+      if (remainingLimit === 0) {
+        return { success: true, downloaded: 0, skipped: 0 };
+      }
       const runnerOpts = {
         profile,
         targetDir,
@@ -42529,10 +42735,17 @@ async function dispatchDownload(options) {
         cookiesFromBrowser,
         signal: options.signal,
         writeMetadata: options.writeMetadata,
+        limit: remainingLimit,
+        since: sinceSeconds,
+        until: untilSeconds,
         abortAfterDuplicates: options.earlyExitThreshold,
         onProgress: handleProgress
       };
-      return options.runnerOverrides?.ytRunner ? options.runnerOverrides.ytRunner(runnerOpts) : runYtDlp(runnerOpts);
+      const ytRes = options.runnerOverrides?.ytRunner ? await options.runnerOverrides.ytRunner(runnerOpts) : await runYtDlp(runnerOpts);
+      if (ytRes.downloaded > 0 || ytRes.skipped > 0) {
+        syncCreatorArchivesToLedger();
+      }
+      return ytRes;
     };
     for (const job of jobs) {
       if (options.signal?.aborted) break;
@@ -42566,28 +42779,34 @@ async function dispatchDownload(options) {
             totalDownloaded += gdlPhotos.downloaded;
             totalSkipped += gdlPhotos.skipped;
             if (!gdlPhotos.success) recordError(gdlPhotos.error ? `[Photos] ${gdlPhotos.error}` : "[Photos] Execution failed");
-            handleProgress({
-              job: "Videos",
-              downloadedCount: totalDownloaded,
-              skippedCount: totalSkipped,
-              statusText: "switching to yt-dlp engine for videos\u2026"
-            });
-            const ytVideos = await runYt();
-            if (ytVideos.downloaded > 0 || ytVideos.skipped > 0 || ytVideos.success) {
-              totalDownloaded += ytVideos.downloaded;
-              totalSkipped += ytVideos.skipped;
-              if (!ytVideos.success) recordError(ytVideos.error ? `[Videos] ${ytVideos.error}` : "[Videos] Execution failed");
-            } else if (!options.signal?.aborted) {
+            if (globalLimit === void 0 || totalDownloaded < globalLimit) {
               handleProgress({
                 job: "Videos",
                 downloadedCount: totalDownloaded,
                 skippedCount: totalSkipped,
-                statusText: "switching to gallery-dl engine for videos\u2026"
+                statusText: "switching to yt-dlp engine for videos\u2026"
               });
-              const gdlVideos = await runGdl("Videos");
-              totalDownloaded += gdlVideos.downloaded;
-              totalSkipped += gdlVideos.skipped;
-              if (!gdlVideos.success) recordError(gdlVideos.error ? `[Videos] ${gdlVideos.error}` : "[Videos] Execution failed");
+              const ytVideos = await runYt();
+              if (ytVideos.downloaded > 0 || ytVideos.skipped > 0) {
+                totalDownloaded += ytVideos.downloaded;
+                totalSkipped += ytVideos.skipped;
+                if (!ytVideos.success) recordError(ytVideos.error ? `[Videos] ${ytVideos.error}` : "[Videos] Execution failed");
+              } else if (!options.signal?.aborted) {
+                handleProgress({
+                  job: "Videos",
+                  downloadedCount: totalDownloaded,
+                  skippedCount: totalSkipped,
+                  statusText: "switching to gallery-dl engine for videos\u2026"
+                });
+                const gdlVideos = await runGdl("Videos");
+                totalDownloaded += gdlVideos.downloaded;
+                totalSkipped += gdlVideos.skipped;
+                if (!gdlVideos.success) {
+                  recordError(gdlVideos.error ? `[Videos] ${gdlVideos.error}` : "[Videos] Execution failed");
+                } else if (gdlVideos.downloaded === 0 && gdlVideos.skipped === 0 && !ytVideos.success && ytVideos.error) {
+                  recordError(`[Videos] ${ytVideos.error}`);
+                }
+              }
             }
           }
         } else {
@@ -42620,6 +42839,7 @@ async function dispatchDownload(options) {
         if (res.downloaded > 0 || res.skipped > 0) {
           totalDownloaded += res.downloaded;
           totalSkipped += res.skipped;
+          if (!res.success) recordError(res.error ? `[Videos] ${res.error}` : "[Videos] Execution failed");
         } else if (!options.signal?.aborted) {
           handleProgress({
             job: "Videos",
@@ -42628,7 +42848,7 @@ async function dispatchDownload(options) {
             statusText: "switching to yt-dlp engine\u2026"
           });
           const fbRes = await runYt();
-          if (fbRes.downloaded > 0 || fbRes.skipped > 0 || fbRes.success) {
+          if (fbRes.downloaded > 0 || fbRes.skipped > 0) {
             totalDownloaded += fbRes.downloaded;
             totalSkipped += fbRes.skipped;
             if (!fbRes.success) recordError(fbRes.error ? `[Videos] ${fbRes.error}` : "[Videos] Execution failed");
@@ -42642,7 +42862,12 @@ async function dispatchDownload(options) {
             const gdlRes = await runGdl("Videos");
             totalDownloaded += gdlRes.downloaded;
             totalSkipped += gdlRes.skipped;
-            if (!gdlRes.success) recordError(gdlRes.error ? `[Videos] ${gdlRes.error}` : "[Videos] Execution failed");
+            if (!gdlRes.success) {
+              recordError(gdlRes.error ? `[Videos] ${gdlRes.error}` : "[Videos] Execution failed");
+            } else if (gdlRes.downloaded === 0 && gdlRes.skipped === 0 && (!fbRes.success || !res.success)) {
+              const priorErr = fbRes.error || res.error;
+              if (priorErr) recordError(`[Videos] ${priorErr}`);
+            }
           }
         }
       }
@@ -43112,7 +43337,13 @@ async function defaultCheckBinary(bin) {
         await execFileAsync(resolved.command, [...resolved.baseArgs, versionFlag], { timeout: 3e3 });
         return true;
       } catch {
-        return false;
+        const moduleName = bin === "gallery-dl" ? "gallery_dl" : "yt_dlp";
+        try {
+          await execFileAsync("python3", ["-m", moduleName, versionFlag], { timeout: 3e3 });
+          return true;
+        } catch {
+          return false;
+        }
       }
     }
     return false;
@@ -43321,6 +43552,7 @@ function SettingsView({
   onFocusChange,
   onSave,
   onCancel,
+  onRegisterSave,
   doctorChecker,
   initialReport,
   browsers: browsersProp,
@@ -43405,6 +43637,10 @@ function SettingsView({
     setSaved(true);
     onSave();
   }, [cookiesDir, cookiesFromBrowser, downloadDir, writeMetadata, defaultLimit, onSave]);
+  (0, import_react45.useEffect)(() => {
+    onRegisterSave?.(handleSave);
+    return () => onRegisterSave?.(null);
+  }, [onRegisterSave, handleSave]);
   const browserFeedback = (0, import_react45.useMemo)(() => {
     return formatBrowserFeedback(cookiesFromBrowser, detectedBrowsers, defaultBrowser);
   }, [cookiesFromBrowser, detectedBrowsers, defaultBrowser]);
@@ -43630,7 +43866,7 @@ function SettingsView({
       }
     ),
     /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Gap2, {}),
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: theme.gray, dimColor: theme.dimSecondary, children: saved ? "\u2713 preferences saved to ~/.open-nami/config.json" : "tab / \u2191\u2193 switch field \xB7 space toggle/cycle \xB7 ^s / \u21B5 save \xB7 esc back" })
+    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: theme.gray, dimColor: theme.dimSecondary, children: saved ? "\u2713 preferences saved to ~/.open-nami/config.json" : "tab / \u2191\u2193 switch field \xB7 space toggle/cycle \xB7 ^s save \xB7 esc back" })
   ] });
 }
 
@@ -43668,6 +43904,14 @@ function startClipboardWatcher(options = {}) {
   const processedUrls = /* @__PURE__ */ new Set();
   let timer = null;
   let resolvePromise = null;
+  const inFlightDispatches = /* @__PURE__ */ new Set();
+  const finishIfIdle = () => {
+    if (!isRunning && inFlightDispatches.size === 0 && resolvePromise) {
+      const resolve = resolvePromise;
+      resolvePromise = null;
+      resolve();
+    }
+  };
   const stop = () => {
     if (!isRunning && !timer && !resolvePromise) return;
     isRunning = false;
@@ -43675,11 +43919,7 @@ function startClipboardWatcher(options = {}) {
       clearTimeout(timer);
       timer = null;
     }
-    if (resolvePromise) {
-      const resolve = resolvePromise;
-      resolvePromise = null;
-      resolve();
-    }
+    finishIfIdle();
   };
   if (options.signal) {
     if (options.signal.aborted) {
@@ -43708,7 +43948,7 @@ function startClipboardWatcher(options = {}) {
           if (parsed.platform !== "unknown" && parsed.cleanUrl && !processedUrls.has(parsed.cleanUrl)) {
             processedUrls.add(parsed.cleanUrl);
             options.onDetected?.(parsed);
-            dispatch({
+            const dispatchTask = dispatch({
               profile: parsed,
               choice: options.getChoice ? options.getChoice() : options.choice || "all",
               outputDir: resolveDefaultDownloadDir(parsed.platform, parsed.username, options.outputDir),
@@ -43724,7 +43964,11 @@ function startClipboardWatcher(options = {}) {
             }).catch((err) => {
               const error = err instanceof Error ? err : new Error(String(err));
               options.onError?.(parsed, error);
+            }).finally(() => {
+              inFlightDispatches.delete(dispatchTask);
+              finishIfIdle();
             });
+            inFlightDispatches.add(dispatchTask);
           }
         }
       } catch {
@@ -43830,6 +44074,7 @@ function WatcherView({
   gapComponent: Gap2,
   defaultChoice = "all",
   defaultWriteMetadata = false,
+  readClipboardFn,
   onRegisterClickTargets
 }) {
   const [mediaChoice, setMediaChoice] = (0, import_react46.useState)(defaultChoice);
@@ -43856,6 +44101,7 @@ function WatcherView({
       outputDir,
       writeMetadata: writeMetadataRef.current,
       getWriteMetadata: () => writeMetadataRef.current,
+      readClipboardFn,
       onDetected: (profile) => {
         setStats((prev) => ({ ...prev, detected: prev.detected + 1 }));
         const newItem = {
@@ -43908,7 +44154,7 @@ function WatcherView({
     return () => {
       watcher.stop();
     };
-  }, [outputDir]);
+  }, [outputDir, readClipboardFn]);
   const cycleChoice = (0, import_react46.useCallback)(() => {
     setMediaChoice((prev) => {
       const idx = CHOICES.indexOf(prev);
@@ -43920,8 +44166,7 @@ function WatcherView({
     setWriteMetadata((prev) => !prev);
   }, []);
   const openFolder = (0, import_react46.useCallback)(() => {
-    const target = outputDir || resolveDefaultDownloadDir("instagram", "watcher");
-    revealInFileManager(target);
+    revealInFileManager(resolveDownloadBaseDir(outputDir));
   }, [outputDir]);
   (0, import_react46.useEffect)(() => {
     if (!onRegisterClickTargets) return;
@@ -43990,7 +44235,7 @@ function WatcherView({
     }
   }, { isActive: Boolean(process.stdin.isTTY) });
   const radarIcon = ["\u25CE", "\u25C9", "\u25CB", "\u25CF"][pulseTick % 4];
-  return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Box_default, { flexDirection: "column", alignItems: "center", children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Panel, { title: "Clipboard Watcher Radar", width: 64, children: /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(Box_default, { flexDirection: "column", paddingY: 1, children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Box_default, { flexDirection: "column", alignItems: "center", children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Panel, { title: "Clipboard Watcher Radar", width: 72, children: /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(Box_default, { flexDirection: "column", paddingY: 1, children: [
     /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(Box_default, { justifyContent: "space-between", marginBottom: 1, children: [
       /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(Text, { color: theme.primary, bold: true, children: [
         radarIcon,
@@ -43998,7 +44243,7 @@ function WatcherView({
       ] }),
       /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: theme.gray, dimColor: theme.dimSecondary, children: "interval: 1.0s \xB7 auto-download" })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(ProgressBar, { indeterminate: true, width: 58, tick: pulseTick }),
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(ProgressBar, { indeterminate: true, width: 66, tick: pulseTick }),
     /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Gap2, {}),
     /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(Box_default, { flexDirection: "column", children: [
       /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: theme.gray, dimColor: theme.dimSecondary, children: "Auto-monitoring clipboard for profile links (Instagram, TikTok, FB, X)." }),
@@ -44072,6 +44317,7 @@ function WatcherView({
           borderColor: focusedIndex === 2 ? theme.primary : theme.gray,
           borderDimColor: focusedIndex !== 2,
           paddingX: 1,
+          flexShrink: 0,
           children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: focusedIndex === 2 ? theme.primary : theme.gray, bold: focusedIndex === 2, children: "[o] Open Folder" })
         }
       )
@@ -44221,6 +44467,18 @@ var DATE_PRESETS = ["all", "24h", "7d", "30d", "2024", "2023", "2022", "2021", "
 var LIMIT_PRESETS = [void 0, 10, 24, 50, 100, "custom"];
 function extractBatchLinesFromInput(rawText) {
   return Array.from(new Set(parseBatchContent(rawText)));
+}
+function formatBatchDoneBanner(result) {
+  if (result.failed > 0 && result.succeeded === 0) {
+    return { color: "red", text: `\u2717 Failed all ${result.total} profile(s)` };
+  }
+  if (result.failed > 0) {
+    return {
+      color: "yellow",
+      text: `\u26A0 Processed ${result.succeeded} of ${result.total} profile(s) (${result.failed} failed)`
+    };
+  }
+  return { color: void 0, text: `\u2713 Successfully processed ${result.total} profile(s)` };
 }
 function BatchView({
   onBack,
@@ -44403,8 +44661,7 @@ function BatchView({
         return;
       }
       if (input === "o" || input === "O") {
-        const target = outputDir || resolveDefaultDownloadDir("instagram", "batch");
-        revealInFileManager(target);
+        revealInFileManager(resolveDownloadBaseDir(outputDir));
         return;
       }
       return;
@@ -44773,8 +45030,7 @@ function BatchView({
         match: "Open Downloads Folder",
         padX: 2,
         action: () => {
-          const target = outputDir || resolveDefaultDownloadDir("instagram", "batch");
-          revealInFileManager(target);
+          revealInFileManager(resolveDownloadBaseDir(outputDir));
         }
       });
       targets.push({
@@ -45048,35 +45304,34 @@ function BatchView({
       /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Gap2, {}),
       /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Text, { color: theme.gray, dimColor: theme.dimSecondary, children: "[esc] Stop queue and return" })
     ] }) }),
-    phase === "done" && result && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Panel, { title: "Batch Queue Completed", width: panelWidth, children: /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(Box_default, { flexDirection: "column", paddingY: 1, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(Text, { bold: true, color: theme.primary, children: [
-        "\u2713 Successfully processed ",
-        result.total,
-        " profile(s)"
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Gap2, {}),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(Text, { color: theme.gray, dimColor: theme.dimSecondary, children: [
-        "\u2022 Successful accounts: ",
-        result.succeeded
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(Text, { color: theme.gray, dimColor: theme.dimSecondary, children: [
-        "\u2022 Failed accounts: ",
-        result.failed
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(Text, { color: theme.gray, dimColor: theme.dimSecondary, children: [
-        "\u2022 Total media downloaded: ",
-        result.totalDownloaded
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(Text, { color: theme.gray, dimColor: theme.dimSecondary, children: [
-        "\u2022 Total items skipped: ",
-        result.totalSkipped
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Gap2, {}),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(Box_default, { justifyContent: "space-between", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Text, { color: theme.primary, bold: true, children: "[o] Open Downloads Folder" }),
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Text, { color: theme.gray, dimColor: theme.dimSecondary, children: "[\u21B5] Return to Start" })
-      ] })
-    ] }) })
+    phase === "done" && result && (() => {
+      const banner = formatBatchDoneBanner(result);
+      return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Panel, { title: "Batch Queue Completed", width: panelWidth, children: /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(Box_default, { flexDirection: "column", paddingY: 1, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Text, { bold: true, color: banner.color ?? theme.primary, children: banner.text }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Gap2, {}),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(Text, { color: theme.gray, dimColor: theme.dimSecondary, children: [
+          "\u2022 Successful accounts: ",
+          result.succeeded
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(Text, { color: theme.gray, dimColor: theme.dimSecondary, children: [
+          "\u2022 Failed accounts: ",
+          result.failed
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(Text, { color: theme.gray, dimColor: theme.dimSecondary, children: [
+          "\u2022 Total media downloaded: ",
+          result.totalDownloaded
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(Text, { color: theme.gray, dimColor: theme.dimSecondary, children: [
+          "\u2022 Total items skipped: ",
+          result.totalSkipped
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Gap2, {}),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(Box_default, { justifyContent: "space-between", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Text, { color: theme.primary, bold: true, children: "[o] Open Downloads Folder" }),
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Text, { color: theme.gray, dimColor: theme.dimSecondary, children: "[\u21B5] Return to Start" })
+        ] })
+      ] }) });
+    })()
   ] });
 }
 
@@ -45408,7 +45663,7 @@ function PullView({
       return;
     }
     if (items.length === 0) {
-      if (key.escape || key.return) {
+      if (key.escape || key.return || (input === "p" || input === "P") && !key.ctrl && !key.meta) {
         onBack();
       }
       return;
@@ -45456,7 +45711,7 @@ function PullView({
       startPull(targetsToPull.map((t) => t.profile));
       return;
     }
-    if (key.escape) {
+    if (key.escape || (input === "p" || input === "P") && !key.ctrl && !key.meta) {
       onBack();
       return;
     }
@@ -45500,11 +45755,11 @@ function PullView({
       });
       for (const item of items) {
         targets.push({
-          match: `@${item.profile.username}`,
+          match: `${item.profile.platform.padEnd(10)} @${item.profile.username}`,
           action: () => {
             setItems(
               (prev) => prev.map(
-                (p) => p.profile.username === item.profile.username ? { ...p, selected: !p.selected } : p
+                (p) => p.profile.platform === item.profile.platform && p.profile.username === item.profile.username ? { ...p, selected: !p.selected } : p
               )
             );
           }
@@ -46181,7 +46436,7 @@ var HINTS = {
   ],
   settings: [
     ["tab", "switch field"],
-    ["\u21B5", "save"],
+    ["^s", "save"],
     ["esc", "back"],
     ["^c", "quit"]
   ],
@@ -46207,7 +46462,7 @@ var HINTS = {
 function App2({
   initialInput,
   initialChoice,
-  initialThemeMode = "auto",
+  initialThemeMode,
   outputDir,
   since,
   until,
@@ -46216,7 +46471,11 @@ function App2({
   writeMetadata,
   version = "1.0.0"
 }) {
-  const [themeMode, setThemeMode] = (0, import_react50.useState)(initialThemeMode);
+  const [themeMode, setThemeMode] = (0, import_react50.useState)(() => {
+    if (initialThemeMode && isThemeMode(initialThemeMode)) return initialThemeMode;
+    const cfgTheme = loadConfig().theme;
+    return isThemeMode(cfgTheme) ? cfgTheme : "auto";
+  });
   const cycleTheme = (0, import_react50.useCallback)(() => {
     setThemeMode(nextThemeMode);
   }, []);
@@ -46252,7 +46511,11 @@ function InnerApp({
   const { exit } = use_app_default();
   const { stdout } = use_stdout_default();
   const engineEvents = useEngineEvents();
-  const config = (0, import_react50.useMemo)(() => loadConfig(), []);
+  const [config, setConfig] = (0, import_react50.useState)(() => loadConfig());
+  const reloadConfig = (0, import_react50.useCallback)(() => {
+    setConfig(loadConfig());
+  }, []);
+  const settingsSaveRef = (0, import_react50.useRef)(null);
   const effectiveLimit = limit ?? config.defaultLimit;
   const effectiveWriteMetadata = writeMetadata ?? Boolean(config.writeMetadata);
   const [urlInput, setUrlInput] = (0, import_react50.useState)(initialInput ?? "");
@@ -46442,9 +46705,7 @@ function InnerApp({
       return;
     }
     if (key.ctrl && (input === "s" || input === "S")) {
-      if (phase.name === "settings") {
-        setPhase({ name: "input" });
-      } else if (phase.name === "input") {
+      if (phase.name === "input") {
         setPhase({ name: "settings" });
       }
       return;
@@ -46480,24 +46741,17 @@ function InnerApp({
       }
       return;
     }
-    if ((input === "p" || input === "P") && !key.ctrl && !key.meta) {
-      if (phase.name === "pull") {
-        setPhase({ name: "input" });
-        refreshTrackedCount();
-        return;
-      }
-    }
     if (key.ctrl && input === "c") {
       exit();
       return;
     }
     if (key.escape) {
-      if (phase.name === "settings" || phase.name === "watcher" || phase.name === "pull") {
+      if (phase.name === "watcher") {
         setPhase({ name: "input" });
         refreshTrackedCount();
         return;
       }
-      if (phase.name === "batch") {
+      if (phase.name === "batch" || phase.name === "pull" || phase.name === "settings") {
         return;
       }
       if (phase.name === "platform") {
@@ -46534,7 +46788,15 @@ function InnerApp({
     const hintAction = (key) => {
       if (key === "^c") return () => exit();
       if (key === "^t") return cycleTheme;
-      if (key === "^s") return () => setPhase((prev) => prev.name === "settings" ? { name: "input" } : { name: "settings" });
+      if (key === "^s") {
+        return () => {
+          if (phase.name === "settings") {
+            settingsSaveRef.current?.();
+          } else {
+            setPhase({ name: "settings" });
+          }
+        };
+      }
       if (key === "^w") return () => setPhase((prev) => prev.name === "watcher" ? { name: "input" } : { name: "watcher" });
       if (key === "^b") return () => setPhase((prev) => prev.name === "batch" ? { name: "input" } : { name: "batch" });
       if (key === "^h" || key === "^p") {
@@ -46783,8 +47045,14 @@ function InnerApp({
         gapComponent: Gap,
         focusedField: settingsFocus,
         onFocusChange: setSettingsFocus,
-        onSave: () => setPhase({ name: "input" }),
+        onSave: () => {
+          reloadConfig();
+          setPhase({ name: "input" });
+        },
         onCancel: () => setPhase({ name: "input" }),
+        onRegisterSave: (saveFn) => {
+          settingsSaveRef.current = saveFn;
+        },
         updateAvailable: updateInfo?.updateAvailable,
         latestVersion: updateInfo?.latestVersion
       }
@@ -47110,7 +47378,7 @@ var import_jsx_runtime20 = __toESM(require_jsx_runtime(), 1);
 var resolveVersion = () => {
   try {
     if (typeof import.meta !== "undefined" && import.meta?.url) {
-      return createRequire3(import.meta.url)("../package.json").version;
+      return createRequire4(import.meta.url)("../package.json").version;
     }
   } catch {
   }
@@ -47143,6 +47411,7 @@ var HELP = `
     -o, --output         Set custom output directory
     -w, --watch          Watch clipboard for profile links and auto-download
     -b, --batch <file>   Download multiple profiles listed in a text file (one URL/user per line)
+    -p, --platform <name> Specify platform (instagram, tiktok, facebook, x) for @handles
     -U, --update         Update bundled engines (yt-dlp and gallery-dl) to latest release
     --update-ytdlp       Update only bundled yt-dlp binary
     --update-gallerydl   Update only bundled gallery-dl binary
@@ -47177,6 +47446,92 @@ var HELP = `
 `;
 function shouldRunDirectDownload(initialChoice, initialInput) {
   return Boolean(initialChoice && initialInput);
+}
+function parsePlatformValue(raw) {
+  const val = raw?.trim().toLowerCase();
+  if (val === "instagram" || val === "tiktok" || val === "facebook" || val === "x") {
+    return { valid: val };
+  }
+  return { invalid: raw };
+}
+function parseCliArgs(args) {
+  const parsedArgs = {
+    isWatchMode: false,
+    isResume: false,
+    noTrack: false
+  };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "-o" || arg === "--output") {
+      parsedArgs.outputDir = args[++i];
+    } else if (arg.startsWith("--output=")) {
+      parsedArgs.outputDir = arg.slice("--output=".length);
+    } else if (arg === "-w" || arg === "--watch") {
+      parsedArgs.isWatchMode = true;
+    } else if (arg === "--theme") {
+      const val = args[++i]?.trim().toLowerCase();
+      if (isThemeMode(val)) parsedArgs.themeMode = val;
+    } else if (arg.startsWith("--theme=")) {
+      const val = arg.slice("--theme=".length).trim().toLowerCase();
+      if (isThemeMode(val)) parsedArgs.themeMode = val;
+    } else if (arg === "--photos") {
+      parsedArgs.initialChoice = "photos";
+    } else if (arg === "--videos") {
+      parsedArgs.initialChoice = "videos";
+    } else if (arg === "--stories") {
+      parsedArgs.initialChoice = "stories";
+    } else if (arg === "--highlights") {
+      parsedArgs.initialChoice = "highlights";
+    } else if (arg === "--all") {
+      parsedArgs.initialChoice = "all";
+    } else if (arg === "--since") {
+      parsedArgs.since = args[++i];
+    } else if (arg.startsWith("--since=")) {
+      parsedArgs.since = arg.slice("--since=".length);
+    } else if (arg === "--until") {
+      parsedArgs.until = args[++i];
+    } else if (arg.startsWith("--until=")) {
+      parsedArgs.until = arg.slice("--until=".length);
+    } else if (arg === "-l" || arg === "--limit") {
+      const parsed = parseInt(args[++i], 10);
+      if (!isNaN(parsed) && parsed > 0) parsedArgs.limit = parsed;
+    } else if (arg.startsWith("--limit=")) {
+      const parsed = parseInt(arg.slice("--limit=".length), 10);
+      if (!isNaN(parsed) && parsed > 0) parsedArgs.limit = parsed;
+    } else if (arg === "--resume") {
+      parsedArgs.isResume = true;
+    } else if (arg === "--write-metadata") {
+      parsedArgs.writeMetadata = true;
+    } else if (arg === "--no-track") {
+      parsedArgs.noTrack = true;
+    } else if (arg === "-b" || arg === "--batch") {
+      parsedArgs.batchFile = args[++i];
+    } else if (arg.startsWith("--batch=")) {
+      parsedArgs.batchFile = arg.slice("--batch=".length);
+    } else if (arg === "-p" || arg === "--platform") {
+      const { valid, invalid } = parsePlatformValue(args[++i]);
+      if (valid) parsedArgs.cliPlatform = valid;
+      else parsedArgs.invalidPlatform = invalid ?? "";
+    } else if (arg.startsWith("--platform=")) {
+      const { valid, invalid } = parsePlatformValue(arg.slice("--platform=".length));
+      if (valid) parsedArgs.cliPlatform = valid;
+      else parsedArgs.invalidPlatform = invalid ?? "";
+    } else if (!arg.startsWith("-") && !parsedArgs.initialInput) {
+      parsedArgs.initialInput = arg;
+    }
+  }
+  return parsedArgs;
+}
+function resolveDirectDownloadProfile(input, cliPlatform) {
+  const parsed = parseProfileInput(input);
+  if (parsed.platform === "unknown" && parsed.username) {
+    const platform2 = cliPlatform ?? "instagram";
+    return {
+      profile: buildCanonicalProfile(platform2, parsed.username, input),
+      defaultedToInstagram: !cliPlatform
+    };
+  }
+  return { profile: parsed, defaultedToInstagram: false };
 }
 function formatTrackedProfilesTable(profiles) {
   if (!profiles || profiles.length === 0) {
@@ -47523,79 +47878,30 @@ async function main() {
     const exitCode = await handlePullCli(args.slice(1));
     process.exit(exitCode);
   }
-  let initialInput;
-  let initialChoice;
-  let outputDir;
-  let themeMode = "auto";
-  let isWatchMode = false;
-  let batchFile;
-  let cliPlatform;
-  let since;
-  let until;
-  let limit;
-  let isResume = false;
-  let writeMetadata = false;
-  let noTrack = false;
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === "-o" || arg === "--output") {
-      outputDir = args[++i];
-    } else if (arg.startsWith("--output=")) {
-      outputDir = arg.slice("--output=".length);
-    } else if (arg === "-w" || arg === "--watch") {
-      isWatchMode = true;
-    } else if (arg === "--theme") {
-      themeMode = args[++i];
-    } else if (arg.startsWith("--theme=")) {
-      themeMode = arg.slice("--theme=".length);
-    } else if (arg === "--photos") {
-      initialChoice = "photos";
-    } else if (arg === "--videos") {
-      initialChoice = "videos";
-    } else if (arg === "--stories") {
-      initialChoice = "stories";
-    } else if (arg === "--highlights") {
-      initialChoice = "highlights";
-    } else if (arg === "--all") {
-      initialChoice = "all";
-    } else if (arg === "--since") {
-      since = args[++i];
-    } else if (arg.startsWith("--since=")) {
-      since = arg.slice("--since=".length);
-    } else if (arg === "--until") {
-      until = args[++i];
-    } else if (arg.startsWith("--until=")) {
-      until = arg.slice("--until=".length);
-    } else if (arg === "-l" || arg === "--limit") {
-      const parsed = parseInt(args[++i], 10);
-      if (!isNaN(parsed) && parsed > 0) limit = parsed;
-    } else if (arg.startsWith("--limit=")) {
-      const parsed = parseInt(arg.slice("--limit=".length), 10);
-      if (!isNaN(parsed) && parsed > 0) limit = parsed;
-    } else if (arg === "--resume") {
-      isResume = true;
-    } else if (arg === "--write-metadata") {
-      writeMetadata = true;
-    } else if (arg === "--no-track") {
-      noTrack = true;
-    } else if (arg === "-b" || arg === "--batch") {
-      batchFile = args[++i];
-    } else if (arg.startsWith("--batch=")) {
-      batchFile = arg.slice("--batch=".length);
-    } else if (arg === "-p" || arg === "--platform") {
-      const val = args[++i]?.toLowerCase();
-      if (val === "instagram" || val === "tiktok" || val === "facebook" || val === "x") {
-        cliPlatform = val;
-      }
-    } else if (arg.startsWith("--platform=")) {
-      const val = arg.slice("--platform=".length).toLowerCase();
-      if (val === "instagram" || val === "tiktok" || val === "facebook" || val === "x") {
-        cliPlatform = val;
-      }
-    } else if (!arg.startsWith("-") && !initialInput) {
-      initialInput = arg;
-    }
+  const parsedArgs = parseCliArgs(args);
+  if (parsedArgs.invalidPlatform !== void 0) {
+    console.error(`open-nami: invalid platform "${parsedArgs.invalidPlatform}". Supported: instagram, tiktok, facebook, x.`);
+    process.exit(1);
   }
+  const config = loadConfig();
+  let {
+    initialInput,
+    initialChoice,
+    outputDir,
+    themeMode,
+    isWatchMode,
+    batchFile,
+    cliPlatform,
+    since,
+    until,
+    limit,
+    isResume,
+    writeMetadata,
+    noTrack
+  } = parsedArgs;
+  const effectiveWriteMetadata = writeMetadata ?? Boolean(config.writeMetadata);
+  const effectiveLimit = limit ?? config.defaultLimit;
+  const effectiveThemeMode = themeMode ?? (isThemeMode(config.theme) ? config.theme : "auto");
   if (isWatchMode) {
     const choice = initialChoice || "all";
     console.log(`
@@ -47606,35 +47912,43 @@ async function main() {
     console.log(`  \x1B[90mPress Ctrl+C to stop.\x1B[0m
 `);
     const controller = new AbortController();
-    process.on("SIGINT", () => {
+    const onSigint = () => {
+      if (controller.signal.aborted) {
+        process.exit(130);
+      }
       console.log("\n[open-nami] Stopping clipboard watcher\u2026");
       controller.abort();
-      process.exit(0);
-    });
-    const { promise } = startClipboardWatcher({
-      choice,
-      outputDir,
-      writeMetadata,
-      signal: controller.signal,
-      onDetected: (p) => {
-        console.log(`
+    };
+    process.on("SIGINT", onSigint);
+    try {
+      const { promise } = startClipboardWatcher({
+        choice,
+        outputDir,
+        writeMetadata: effectiveWriteMetadata,
+        signal: controller.signal,
+        onDetected: (p) => {
+          console.log(`
 \u276F \x1B[32mDetected:\x1B[0m @${p.username} on \x1B[35m${p.platform}\x1B[0m`);
-        console.log(`  \x1B[90mDownloading ${choice}\u2026\x1B[0m`);
-      },
-      onProgress: (_p, statusText) => {
-        process.stdout.write(`\r  \x1B[90m\u2192 ${statusText.slice(0, 70)}\x1B[0m\x1B[K`);
-      },
-      onComplete: (p, res) => {
-        process.stdout.write("\r\x1B[K");
-        console.log(`\u2713 \x1B[32mFinished @${p.username}:\x1B[0m ${res.downloadedCount} downloaded, ${res.skippedCount} skipped`);
-        if (res.outputDir) console.log(`  \x1B[90mSaved to:\x1B[0m ${res.outputDir}`);
-      },
-      onError: (p, err) => {
-        process.stdout.write("\r\x1B[K");
-        console.error(`\u2717 \x1B[31mError downloading @${p.username}:\x1B[0m ${err.message}`);
-      }
-    });
-    await promise;
+          console.log(`  \x1B[90mDownloading ${choice}\u2026\x1B[0m`);
+        },
+        onProgress: (_p, statusText) => {
+          process.stdout.write(`\r  \x1B[90m\u2192 ${statusText.slice(0, 70)}\x1B[0m\x1B[K`);
+        },
+        onComplete: (p, res) => {
+          process.stdout.write("\r\x1B[K");
+          console.log(`\u2713 \x1B[32mFinished @${p.username}:\x1B[0m ${res.downloadedCount} downloaded, ${res.skippedCount} skipped`);
+          if (res.outputDir) console.log(`  \x1B[90mSaved to:\x1B[0m ${res.outputDir}`);
+        },
+        onError: (p, err) => {
+          process.stdout.write("\r\x1B[K");
+          console.error(`\u2717 \x1B[31mError downloading @${p.username}:\x1B[0m ${err.message}`);
+        }
+      });
+      await promise;
+    } finally {
+      process.removeListener("SIGINT", onSigint);
+      defaultTaskManager.close();
+    }
     process.exit(0);
   }
   if (batchFile) {
@@ -47644,13 +47958,17 @@ async function main() {
     console.log(`  \x1B[90mBatch file:\x1B[0m ${batchFile}`);
     console.log(`  \x1B[90mTarget media:\x1B[0m \x1B[33m${choice}\x1B[0m`);
     if (outputDir) console.log(`  \x1B[90mOutput directory:\x1B[0m ${outputDir}`);
-    if (limit) console.log(`  \x1B[90mPer-account limit:\x1B[0m ${limit}`);
+    if (effectiveLimit) console.log(`  \x1B[90mPer-account limit:\x1B[0m ${effectiveLimit}`);
     console.log();
     const controller = new AbortController();
-    process.on("SIGINT", () => {
+    const onSigint = () => {
+      if (controller.signal.aborted) {
+        process.exit(130);
+      }
       console.log("\n[open-nami] Aborting batch queue\u2026");
       controller.abort();
-    });
+    };
+    process.on("SIGINT", onSigint);
     try {
       const result = await runBatchQueue({
         filePath: batchFile,
@@ -47659,9 +47977,9 @@ async function main() {
         outputDir,
         since,
         until,
-        limit,
+        limit: effectiveLimit,
         resume: isResume,
-        writeMetadata,
+        writeMetadata: effectiveWriteMetadata,
         noTrack,
         signal: controller.signal,
         onAccountStart: (item, idx, total) => {
@@ -47689,38 +48007,74 @@ async function main() {
     } catch (err) {
       console.error(`open-nami batch error: ${err.message || String(err)}`);
       process.exit(1);
+    } finally {
+      process.removeListener("SIGINT", onSigint);
+      defaultTaskManager.close();
     }
   }
   const isTTY = Boolean(process.stdout.isTTY);
   if (initialChoice && initialInput) {
-    const parsed = parseProfileInput(initialInput);
+    const { profile: parsed, defaultedToInstagram } = resolveDirectDownloadProfile(initialInput, cliPlatform);
     if (parsed.platform === "unknown" || !parsed.cleanUrl) {
       console.error(`open-nami: that doesn't look like a valid profile URL or username: ${initialInput}`);
       process.exit(1);
     }
-    console.log(`[open-nami] downloading ${initialChoice} for @${parsed.username}\u2026`);
+    if (defaultedToInstagram) {
+      console.log(`[open-nami] defaulting bare handle @${parsed.username} to instagram (pass -p <platform> to override)`);
+    }
+    console.log(`[open-nami] downloading ${initialChoice} for @${parsed.username} (${parsed.platform})\u2026`);
+    const controller = new AbortController();
+    const onSigint = () => {
+      if (controller.signal.aborted) {
+        process.exit(130);
+      }
+      console.error("\n[open-nami] Aborting download\u2026");
+      controller.abort();
+    };
+    process.on("SIGINT", onSigint);
     try {
+      const targetDir = resolveDefaultDownloadDir(parsed.platform, parsed.username, outputDir);
       const res = await dispatchDownload({
         profile: parsed,
         choice: initialChoice,
-        outputDir,
+        outputDir: targetDir,
         since,
         until,
-        limit,
+        limit: effectiveLimit,
         resume: isResume,
-        writeMetadata,
+        writeMetadata: effectiveWriteMetadata,
         noTrack,
+        signal: controller.signal,
         onProgress: (progress) => {
           if (progress.currentFile) {
             console.log(`[open-nami] [${progress.job}] ${progress.currentFile}`);
           }
         }
       });
-      console.log(`\u2713 downloaded ${res.downloadedCount} media items to ${res.outputDir}`);
+      if (res.errors.length > 0) {
+        for (const err of res.errors) {
+          console.error(`\u2717 ${err}`);
+        }
+      }
+      if (controller.signal.aborted) {
+        process.exit(130);
+      }
+      if (res.success) {
+        console.log(`\u2713 downloaded ${res.downloadedCount} media items to ${res.outputDir}`);
+      }
       process.exit(res.success ? 0 : 1);
     } catch (err) {
       console.error(`open-nami error: ${err.message || String(err)}`);
       process.exit(1);
+    } finally {
+      process.removeListener("SIGINT", onSigint);
+      defaultTaskManager.close();
+    }
+  }
+  if (initialInput && cliPlatform) {
+    const resolved = resolveDirectDownloadProfile(initialInput, cliPlatform);
+    if (resolved.profile.cleanUrl) {
+      initialInput = resolved.profile.cleanUrl;
     }
   }
   if (isTTY) {
@@ -47741,7 +48095,7 @@ async function main() {
         {
           initialInput,
           initialChoice,
-          initialThemeMode: themeMode,
+          initialThemeMode: effectiveThemeMode,
           outputDir,
           since,
           until,
@@ -47772,6 +48126,8 @@ export {
   handlePullCli,
   handleTrackCommand,
   handleUntrackCommand,
+  parseCliArgs,
+  resolveDirectDownloadProfile,
   resolveVersion,
   shouldRunDirectDownload
 };

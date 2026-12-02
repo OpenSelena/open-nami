@@ -438,3 +438,58 @@ test('SettingsView renders fallback message when no default browser is detected'
     instance.unmount()
   }
 })
+
+test('SettingsView registers save callback and persists updated config via OPEN_NAMI_CONFIG', async () => {
+  const fsPromises = await import('node:fs/promises')
+  const path = await import('node:path')
+  const os = await import('node:os')
+  const {loadConfig} = await import('../../lib/config.js')
+
+  const tmpDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'nami-settings-save-'))
+  const cfgPath = path.join(tmpDir, 'config.json')
+  const prevCfgEnv = process.env.OPEN_NAMI_CONFIG
+  process.env.OPEN_NAMI_CONFIG = cfgPath
+
+  let savedCalled = false
+  let triggerSave: (() => void) | null = null
+  const {stream, getOutput} = createMockStdout()
+  const initialReport: DoctorReport = {
+    nodeVersion: 'v20.18.0',
+    binaries: {'gallery-dl': true, 'yt-dlp': true, ffmpeg: true},
+    cookies: {instagram: false, tiktok: false, facebook: false, x: false},
+    storageOk: true,
+  }
+
+  const instance = render(
+    React.createElement(SettingsView, {
+      boxWidth: 70,
+      theme: testTheme,
+      gapComponent: () => null,
+      onSave: () => { savedCalled = true },
+      onCancel: () => {},
+      onRegisterSave: fn => { triggerSave = fn },
+      defaultBrowser: null,
+      initialConfig: {cookiesFromBrowser: 'none', writeMetadata: true, defaultLimit: 25},
+      initialReport,
+    }),
+    {stdout: stream as any, debug: true},
+  )
+
+  try {
+    await instance.waitUntilRenderFlush()
+    const frame = getOutput()
+    assert.ok(frame.includes('^s save'), `Expected ^s save hint in SettingsView: ${frame}`)
+    assert.ok(typeof triggerSave === 'function', 'onRegisterSave should provide save trigger')
+    ;(triggerSave as () => void)()
+    assert.equal(savedCalled, true)
+    const persisted = loadConfig(cfgPath)
+    assert.equal(persisted.cookiesFromBrowser, 'none')
+    assert.equal(persisted.writeMetadata, true)
+    assert.equal(persisted.defaultLimit, 25)
+  } finally {
+    instance.unmount()
+    if (prevCfgEnv !== undefined) process.env.OPEN_NAMI_CONFIG = prevCfgEnv
+    else delete process.env.OPEN_NAMI_CONFIG
+    await fsPromises.rm(tmpDir, {recursive: true, force: true})
+  }
+})

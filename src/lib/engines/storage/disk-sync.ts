@@ -1,8 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { createRequire } from 'node:module'
 import { resolveDownloadBaseDir } from '../core/download-dirs.js'
 import { buildProfileUrl } from '../../parser.js'
 import type { MediaLedger } from './ledger.js'
+
+const require = createRequire(import.meta.url)
 
 export const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.heic', '.gif'])
 export const VIDEO_EXTS = new Set(['.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'])
@@ -112,6 +115,29 @@ export function extractArchiveItemIds(dir: string): string[] {
           const id = parts[parts.length - 1]
           if (id) ids.add(id)
         }
+      } else if (base === 'archive_gallery-dl.sqlite3') {
+        let gdlDb: any = null
+        try {
+          const { DatabaseSync } = require('node:sqlite')
+          gdlDb = new DatabaseSync(filePath, { readOnly: true })
+          const rows = gdlDb.prepare('SELECT entry FROM archive').all() as Array<{ entry?: string }>
+          for (const row of rows) {
+            const entry = row.entry ? String(row.entry).trim() : ''
+            if (!entry) continue
+            ids.add(entry)
+            const catMatch = entry.match(/^(?:instagram|tiktok|twitter|facebook|x)(.+)$/i)
+            if (catMatch?.[1]) {
+              const stripped = catMatch[1]
+              ids.add(stripped)
+              const extMatch = stripped.match(/^(.+)\.[a-z0-9]{2,5}$/i)
+              if (extMatch?.[1]) ids.add(extMatch[1])
+            }
+          }
+        } finally {
+          try {
+            gdlDb?.close()
+          } catch {}
+        }
       }
     } catch {}
   }
@@ -130,6 +156,7 @@ export function extractArchiveItemIds(dir: string): string[] {
     parseArchiveFile(path.join(cDir, '.open-nami-archive.json'))
     parseArchiveFile(path.join(cDir, 'archive.txt'))
     parseArchiveFile(path.join(cDir, 'archive_yt-dlp.txt'))
+    parseArchiveFile(path.join(cDir, 'archive_gallery-dl.sqlite3'))
   }
 
   return Array.from(ids)

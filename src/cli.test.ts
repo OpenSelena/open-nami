@@ -10,6 +10,8 @@ import {
   handleListCommand,
   handleUntrackCommand,
   handlePullCli,
+  parseCliArgs,
+  resolveDirectDownloadProfile,
 } from './cli.js'
 
 test('formatTrackedProfilesTable renders empty notice when no profiles exist', () => {
@@ -174,5 +176,52 @@ test('shouldRunDirectDownload returns true when target and choice are passed reg
   assert.equal(shouldRunDirectDownload('all', 'user'), true)
   assert.equal(shouldRunDirectDownload(undefined, 'https://instagram.com/user'), false)
   assert.equal(shouldRunDirectDownload('photos', undefined), false)
+})
+
+test('parseCliArgs parses flags and leaves writeMetadata and themeMode undefined unless specified', () => {
+  const bare = parseCliArgs(['@creator', '--photos', '-o', './out'])
+  assert.equal(bare.initialInput, '@creator')
+  assert.equal(bare.initialChoice, 'photos')
+  assert.equal(bare.outputDir, './out')
+  assert.equal(bare.writeMetadata, undefined)
+  assert.equal(bare.themeMode, undefined)
+  assert.equal(bare.cliPlatform, undefined)
+
+  const explicit = parseCliArgs([
+    '@creator',
+    '-p', 'tiktok',
+    '--videos',
+    '--output=/data/archive',
+    '--write-metadata',
+    '--theme=dark',
+    '-l', '25',
+  ])
+  assert.equal(explicit.cliPlatform, 'tiktok')
+  assert.equal(explicit.initialChoice, 'videos')
+  assert.equal(explicit.outputDir, '/data/archive')
+  assert.equal(explicit.writeMetadata, true)
+  assert.equal(explicit.themeMode, 'dark')
+  assert.equal(explicit.limit, 25)
+
+  const badPlat = parseCliArgs(['@creator', '-p', 'youtube', '--photos'])
+  assert.equal(badPlat.invalidPlatform, 'youtube')
+})
+
+test('resolveDirectDownloadProfile resolves @handle with -p override or defaults to instagram', () => {
+  const tiktok = resolveDirectDownloadProfile('@creator', 'tiktok')
+  assert.equal(tiktok.profile.platform, 'tiktok')
+  assert.equal(tiktok.profile.username, 'creator')
+  assert.equal(tiktok.profile.cleanUrl, 'https://www.tiktok.com/@creator')
+  assert.equal(tiktok.defaultedToInstagram, false)
+
+  const defaulted = resolveDirectDownloadProfile('@creator')
+  assert.equal(defaulted.profile.platform, 'instagram')
+  assert.equal(defaulted.profile.username, 'creator')
+  assert.equal(defaulted.profile.cleanUrl, 'https://www.instagram.com/creator/')
+  assert.equal(defaulted.defaultedToInstagram, true)
+
+  const invalid = resolveDirectDownloadProfile('https://unsupported.example.com/creator')
+  assert.equal(invalid.profile.platform, 'unknown')
+  assert.equal(invalid.profile.cleanUrl, '')
 })
 

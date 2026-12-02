@@ -4,7 +4,7 @@ import Spinner from 'ink-spinner'
 import {Panel} from '../panel.js'
 import {ProgressBar} from '../progress-bar.js'
 import {startClipboardWatcher} from '../../lib/watcher.js'
-import {resolveDefaultDownloadDir} from '../../lib/engines/dispatcher.js'
+import {resolveDownloadBaseDir} from '../../lib/engines/dispatcher.js'
 import {revealInFileManager} from '../../lib/reveal.js'
 import type {ClickTarget} from '../../lib/click-map.js'
 import type {ParsedProfile} from '../../lib/parser.js'
@@ -27,6 +27,7 @@ export interface WatcherViewProps {
   gapComponent: React.ComponentType<{lines?: number}>
   defaultChoice?: MediaTarget
   defaultWriteMetadata?: boolean
+  readClipboardFn?: () => string
   onRegisterClickTargets?: (targets: ClickTarget[]) => void
 }
 
@@ -39,6 +40,7 @@ export function WatcherView({
   gapComponent: Gap,
   defaultChoice = 'all',
   defaultWriteMetadata = false,
+  readClipboardFn,
   onRegisterClickTargets,
 }: WatcherViewProps) {
   const [mediaChoice, setMediaChoice] = useState<MediaTarget>(defaultChoice)
@@ -68,6 +70,7 @@ export function WatcherView({
       outputDir,
       writeMetadata: writeMetadataRef.current,
       getWriteMetadata: () => writeMetadataRef.current,
+      readClipboardFn,
       onDetected: (profile) => {
         setStats(prev => ({...prev, detected: prev.detected + 1}))
         const newItem: DetectedItem = {
@@ -123,7 +126,7 @@ export function WatcherView({
     return () => {
       watcher.stop()
     }
-  }, [outputDir])
+  }, [outputDir, readClipboardFn])
 
   const cycleChoice = useCallback(() => {
     setMediaChoice(prev => {
@@ -138,8 +141,7 @@ export function WatcherView({
   }, [])
 
   const openFolder = useCallback(() => {
-    const target = outputDir || resolveDefaultDownloadDir('instagram', 'watcher')
-    revealInFileManager(target)
+    revealInFileManager(resolveDownloadBaseDir(outputDir))
   }, [outputDir])
 
   useEffect(() => {
@@ -201,7 +203,7 @@ export function WatcherView({
 
   return (
     <Box flexDirection="column" alignItems="center">
-      <Panel title="Clipboard Watcher Radar" width={64}>
+      <Panel title="Clipboard Watcher Radar" width={72}>
         <Box flexDirection="column" paddingY={1}>
           <Box justifyContent="space-between" marginBottom={1}>
             <Text color={theme.primary} bold>
@@ -212,7 +214,7 @@ export function WatcherView({
             </Text>
           </Box>
 
-          <ProgressBar indeterminate width={58} tick={pulseTick} />
+          <ProgressBar indeterminate width={66} tick={pulseTick} />
 
           <Gap />
           <Box flexDirection="column">
@@ -300,6 +302,7 @@ export function WatcherView({
               borderColor={focusedIndex === 2 ? theme.primary : theme.gray}
               borderDimColor={focusedIndex !== 2}
               paddingX={1}
+              flexShrink={0}
             >
               <Text color={focusedIndex === 2 ? theme.primary : theme.gray} bold={focusedIndex === 2}>
                 [o] Open Folder

@@ -39,6 +39,27 @@ export function escapeSqliteLike(input: string): string {
   return input.replace(/([%_\\])/g, '\\$1')
 }
 
+function matchesStemOrExact(candidate: string | undefined, targetLower: string): boolean {
+  if (!candidate) return false
+  const lower = candidate.toLowerCase()
+  if (lower === targetLower) return true
+  if (!lower.startsWith(`${targetLower}.`)) return false
+  const ext = lower.slice(targetLower.length + 1)
+  return ext.length > 0 && !ext.includes('.')
+}
+
+function matchesScopedRecord(record: { id?: string; filename?: string }, idLower: string): boolean {
+  if (record.id) {
+    const recIdLower = record.id.toLowerCase()
+    if (recIdLower === idLower) return true
+    const lastColon = recIdLower.lastIndexOf(':')
+    if (lastColon !== -1 && matchesStemOrExact(recIdLower.slice(lastColon + 1), idLower)) {
+      return true
+    }
+  }
+  return matchesStemOrExact(record.filename, idLower)
+}
+
 export class MediaLedger {
   private db: any = null
   private inMemoryFallback = {
@@ -197,44 +218,72 @@ export class MediaLedger {
   }
 
   hasMedia(id: string, platform?: string, username?: string): boolean {
+    if (!id) return false
+    const idLower = id.toLowerCase()
+    const platformLower = platform?.toLowerCase()
+    const authorLower = username?.toLowerCase()
+
     if (this.isFallback || !this.db) {
-      const idLower = id.toLowerCase()
-      for (const [key] of this.inMemoryFallback.media.entries()) {
-        if (key.toLowerCase() === idLower) return true
-        if (platform && username) {
-          const compound = `${platform.toLowerCase()}:${username.toLowerCase()}:${idLower}`
-          if (key.toLowerCase() === compound) return true
+      if (platformLower && authorLower) {
+        for (const record of this.inMemoryFallback.media.values()) {
+          if (
+            record.platform?.toLowerCase() === platformLower &&
+            record.author?.toLowerCase() === authorLower &&
+            matchesScopedRecord(record, idLower)
+          ) {
+            return true
+          }
         }
+        return false
       }
-      for (const record of this.inMemoryFallback.media.values()) {
-        if (record.filename && record.filename.toLowerCase() === idLower) {
-          if (!platform || record.platform.toLowerCase() === platform.toLowerCase()) {
-            return true
-          }
-        }
-        if (record.id && record.id.toLowerCase().includes(idLower)) {
-          if (!platform || record.platform.toLowerCase() === platform.toLowerCase()) {
-            return true
-          }
+
+      for (const [key, record] of this.inMemoryFallback.media.entries()) {
+        if (platformLower && record.platform?.toLowerCase() !== platformLower) continue
+        if (key.toLowerCase() === idLower || record.id?.toLowerCase() === idLower) {
+          return true
         }
       }
       return false
     }
 
-    const stmt = this.db.prepare('SELECT 1 FROM media_ledger WHERE id = ? COLLATE NOCASE')
-    if (stmt.get(id)) return true
-
     if (platform && username) {
-      const compoundKey = `${platform.toLowerCase()}:${username.toLowerCase()}:${id}`
-      if (stmt.get(compoundKey)) return true
-
       const escaped = escapeSqliteLike(id)
-      const fileStmt = this.db.prepare(
-        "SELECT 1 FROM media_ledger WHERE (filename = ? COLLATE NOCASE OR id LIKE ? ESCAPE '\\') AND platform = ? COLLATE NOCASE"
-      )
-      if (fileStmt.get(id, `%${escaped}%`, platform)) return true
+      const compoundKey = `${platformLower}:${authorLower}:${id}`
+      const stmt = this.db.prepare(`
+        SELECT id, filename FROM media_ledger
+        WHERE platform = ? COLLATE NOCASE
+          AND author = ? COLLATE NOCASE
+          AND (
+            id = ? COLLATE NOCASE
+            OR id = ? COLLATE NOCASE
+            OR id LIKE ? ESCAPE '\\'
+            OR id LIKE ? ESCAPE '\\'
+            OR filename = ? COLLATE NOCASE
+            OR filename LIKE ? ESCAPE '\\'
+          )
+      `)
+      const rows = stmt.all(
+        platform,
+        username,
+        id,
+        compoundKey,
+        `%:${escaped}`,
+        `%:${escaped}.%`,
+        id,
+        `${escaped}.%`,
+      ) as Array<{ id?: string; filename?: string }>
+      return rows.some(row => matchesScopedRecord(row, idLower))
     }
-    return false
+
+    if (platform) {
+      const stmt = this.db.prepare(
+        'SELECT 1 FROM media_ledger WHERE id = ? COLLATE NOCASE AND platform = ? COLLATE NOCASE',
+      )
+      return Boolean(stmt.get(id, platform))
+    }
+
+    const stmt = this.db.prepare('SELECT 1 FROM media_ledger WHERE id = ? COLLATE NOCASE')
+    return Boolean(stmt.get(id))
   }
 
   recordMedia(media: MediaRecord): void {

@@ -73,8 +73,8 @@ export function detectAvailableCookies(customDir?: string): Platform[] {
   return platforms.filter(p => Boolean(findCookieFile(p, customDir)))
 }
 
-export async function createSafeCookieCopy(masterPath: string): Promise<ResolvedCookie> {
-  const userTempDir = path.join(os.homedir(), '.open-nami', 'temp')
+export async function createSafeCookieCopy(masterPath: string, tempDir?: string): Promise<ResolvedCookie> {
+  const userTempDir = tempDir ?? path.join(os.homedir(), '.open-nami', 'temp')
   let targetDir = userTempDir
   try {
     await fsPromises.mkdir(userTempDir, {recursive: true, mode: 0o700})

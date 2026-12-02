@@ -98,3 +98,22 @@ export function resolveEngineCommand(
     baseArgs: ['-m', moduleName],
   }
 }
+
+export function buildResolvedEngineCommand(
+  engine: 'gallery-dl' | 'yt-dlp',
+  ensuredCommand: string,
+  findExe: (name: string) => string | null = findExecutable,
+): ResolvedEngineCommand {
+  const trimmed = ensuredCommand.trim()
+  if (trimmed === 'python' || trimmed === 'python3') {
+    const moduleName = engine === 'gallery-dl' ? 'gallery_dl' : 'yt_dlp'
+    return {
+      command: findExe(trimmed) || trimmed,
+      baseArgs: ['-m', moduleName],
+    }
+  }
+  return {
+    command: trimmed,
+    baseArgs: [],
+  }
+}

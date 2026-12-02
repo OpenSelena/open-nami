@@ -331,3 +331,24 @@ test('FacebookExtractor preserves https://fb.watch/<id> without rewriting host o
   assert.ok(client.requested.every(u => u === 'https://fb.watch/xyz'))
 })
 
+test('deriveFacebookMediaId produces stable path-hash IDs for generic filenames and ignores expiring query params', async () => {
+  const {deriveFacebookMediaId} = await import('./facebook.js')
+  const a1 = deriveFacebookMediaId('https://scontent-iad3-1.fbcdn.net/v/t39/111/photo.jpg?oh=sig1&oe=exp1', 'photo', 1)
+  const a2 = deriveFacebookMediaId('https://scontent-lax3-2.fbcdn.net/v/t39/111/photo.jpg?oh=sig2&oe=exp2', 'photo', 2)
+  const b = deriveFacebookMediaId('https://scontent-iad3-1.fbcdn.net/v/t39/222/photo.jpg?oh=sig1&oe=exp1', 'photo', 1)
+
+  assert.equal(a1.id, a2.id)
+  assert.notEqual(a1.id, b.id)
+  assert.ok(!a1.id.endsWith('_1'))
+})
+
+test('extractFacebookMediaFromHtml runs scontent photo fallback even when videos were already matched', () => {
+  const mixedHtml = `
+    <script>{"browser_native_hd_url":"https:\\/\\/video.xx.fbcdn.net\\/v\\/t15\\/clip_999.mp4"}</script>
+    <div data-img="https://scontent.xx.fbcdn.net/v/t39/fallback_photo_888.jpg?_nc_cat=1"></div>
+  `
+  const items = extractFacebookMediaFromHtml(mixedHtml, 'zuck')
+  assert.equal(items.some(i => i.type === 'video'), true)
+  assert.equal(items.some(i => i.type === 'photo' && i.url.includes('fallback_photo_888.jpg')), true)
+})
+

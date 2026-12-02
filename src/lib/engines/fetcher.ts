@@ -187,38 +187,62 @@ export async function downloadLatestGalleryDl(
   throw new Error(`Could not download gallery-dl (${lastError?.message || 'unknown error'}). Check your connection and try again.`)
 }
 
+export interface EnsureEngineOptions {
+  env?: NodeJS.ProcessEnv
+  checkCmd?: (cmd: string, args: string[]) => Promise<boolean>
+}
+
+async function ensureEngine(
+  engine: 'yt-dlp' | 'gallery-dl',
+  onStatus?: (msg: string) => void,
+  signal?: AbortSignal,
+  options?: EnsureEngineOptions,
+): Promise<string> {
+  const env = options?.env ?? process.env
+  const checkCmd = options?.checkCmd ?? commandWorks
+  const binDir = getOpenNamiBinDir(env)
+  const binaryName = process.platform === 'win32' ? `${engine}.exe` : engine
+  const moduleName = engine === 'yt-dlp' ? 'yt_dlp' : 'gallery_dl'
+
+  const customOverride = (
+    engine === 'yt-dlp'
+      ? env.YT_DLP_PATH || env.YT_DLP_BINARY
+      : env.GALLERY_DL_PATH || env.GALLERY_DL_BINARY
+  )?.trim()
+  if (customOverride && (await checkCmd(customOverride, ['--version']))) {
+    return customOverride
+  }
+
+  const local = path.join(binDir, binaryName)
+  if (await checkCmd(local, ['--version'])) return local
+
+  if (await checkCmd(engine, ['--version'])) return engine
+
+  if (await checkCmd('python', ['-m', moduleName, '--version'])) return 'python'
+  if (await checkCmd('python3', ['-m', moduleName, '--version'])) return 'python3'
+
+  if (engine === 'yt-dlp') {
+    onStatus?.('first run: downloading standalone yt-dlp…')
+    return await downloadLatestYtDlp(binDir, signal, onStatus)
+  }
+  onStatus?.('first run: downloading standalone gallery-dl…')
+  return await downloadLatestGalleryDl(binDir, signal, onStatus)
+}
+
 export async function ensureYtDlp(
   onStatus?: (msg: string) => void,
   signal?: AbortSignal,
+  options?: EnsureEngineOptions,
 ): Promise<string> {
-  const binaryName = process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp'
-  const local = path.join(getOpenNamiBinDir(), binaryName)
-  if (await commandWorks(local, ['--version'])) return local
-
-  if (await commandWorks('yt-dlp', ['--version'])) return 'yt-dlp'
-
-  if (await commandWorks('python', ['-m', 'yt_dlp', '--version'])) return 'python'
-  if (await commandWorks('python3', ['-m', 'yt_dlp', '--version'])) return 'python3'
-
-  onStatus?.('first run: downloading standalone yt-dlp…')
-  return await downloadLatestYtDlp(getOpenNamiBinDir(), signal, onStatus)
+  return ensureEngine('yt-dlp', onStatus, signal, options)
 }
 
 export async function ensureGalleryDl(
   onStatus?: (msg: string) => void,
   signal?: AbortSignal,
+  options?: EnsureEngineOptions,
 ): Promise<string> {
-  const binaryName = process.platform === 'win32' ? 'gallery-dl.exe' : 'gallery-dl'
-  const local = path.join(getOpenNamiBinDir(), binaryName)
-  if (await commandWorks(local, ['--version'])) return local
-
-  if (await commandWorks('gallery-dl', ['--version'])) return 'gallery-dl'
-
-  if (await commandWorks('python', ['-m', 'gallery_dl', '--version'])) return 'python'
-  if (await commandWorks('python3', ['-m', 'gallery_dl', '--version'])) return 'python3'
-
-  onStatus?.('first run: downloading standalone gallery-dl…')
-  return await downloadLatestGalleryDl(getOpenNamiBinDir(), signal, onStatus)
+  return ensureEngine('gallery-dl', onStatus, signal, options)
 }
 
 export interface EngineUpdateResult {

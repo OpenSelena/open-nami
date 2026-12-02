@@ -100,3 +100,39 @@ test('downloadBinary rejects truncated downloads and cleans up tmp file', async 
     await fs.rm(tmpDir, {recursive: true, force: true})
   }
 })
+
+test('ensureGalleryDl and ensureYtDlp honor custom env overrides and python3 fallback', async () => {
+  const {ensureGalleryDl, ensureYtDlp} = await import('./fetcher.js')
+  const {buildResolvedEngineCommand} = await import('./exec.js')
+
+  const gdlPath = await ensureGalleryDl(undefined, undefined, {
+    env: {GALLERY_DL_PATH: '/custom/bin/gallery-dl'},
+    checkCmd: async cmd => cmd === '/custom/bin/gallery-dl',
+  })
+  assert.equal(gdlPath, '/custom/bin/gallery-dl')
+  assert.deepEqual(buildResolvedEngineCommand('gallery-dl', gdlPath), {
+    command: '/custom/bin/gallery-dl',
+    baseArgs: [],
+  })
+
+  const ytPath = await ensureYtDlp(undefined, undefined, {
+    env: {YT_DLP_PATH: 'custom-yt-dlp'},
+    checkCmd: async cmd => cmd === 'custom-yt-dlp',
+  })
+  assert.equal(ytPath, 'custom-yt-dlp')
+  assert.deepEqual(buildResolvedEngineCommand('yt-dlp', ytPath), {
+    command: 'custom-yt-dlp',
+    baseArgs: [],
+  })
+
+  const py3Gdl = await ensureGalleryDl(undefined, undefined, {
+    env: {OPEN_NAMI_BIN_DIR: '/nonexistent-bin'},
+    checkCmd: async (cmd, args) => cmd === 'python3' && args[0] === '-m' && args[1] === 'gallery_dl',
+  })
+  assert.equal(py3Gdl, 'python3')
+  const resolvedPy3 = buildResolvedEngineCommand('gallery-dl', py3Gdl, name => (name === 'python3' ? '/usr/bin/python3' : '/usr/bin/python'))
+  assert.deepEqual(resolvedPy3, {
+    command: '/usr/bin/python3',
+    baseArgs: ['-m', 'gallery_dl'],
+  })
+})

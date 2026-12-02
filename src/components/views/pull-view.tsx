@@ -9,7 +9,6 @@ import {
 } from '../../lib/pull.js'
 import {
   defaultTaskManager,
-  resolveDefaultDownloadDir,
 } from '../../lib/engines/dispatcher.js'
 import {revealInFileManager} from '../../lib/reveal.js'
 import type {
@@ -234,7 +233,7 @@ export function PullView({
     }
 
     if (items.length === 0) {
-      if (key.escape || key.return) {
+      if (key.escape || key.return || ((input === 'p' || input === 'P') && !key.ctrl && !key.meta)) {
         onBack()
       }
       return
@@ -290,7 +289,7 @@ export function PullView({
       return
     }
 
-    if (key.escape) {
+    if (key.escape || ((input === 'p' || input === 'P') && !key.ctrl && !key.meta)) {
       onBack()
       return
     }
@@ -336,10 +335,11 @@ export function PullView({
       })
       for (const item of items) {
         targets.push({
-          match: `@${item.profile.username}`,
+          match: `${item.profile.platform.padEnd(10)} @${item.profile.username}`,
           action: () => {
             setItems((prev) =>
               prev.map((p) =>
+                p.profile.platform === item.profile.platform &&
                 p.profile.username === item.profile.username
                   ? {...p, selected: !p.selected}
                   : p,

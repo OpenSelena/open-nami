@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { createRequire } from 'node:module'
 import {
   isMediaFile,
   countMediaFilesInDir,
@@ -208,5 +209,38 @@ describe('disk-sync storage module', () => {
       }
     }
     fs.rmSync(tmp, { recursive: true, force: true })
+  })
+
+  it('extractArchiveItemIds reads gallery-dl SQLite archive entries and strips category prefixes', () => {
+    const require = createRequire(import.meta.url)
+    let DatabaseSync: any
+    try {
+      DatabaseSync = require('node:sqlite').DatabaseSync
+    } catch {
+      return
+    }
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nami-gdl-sqlite-'))
+    try {
+      const photosDir = path.join(tmp, 'Photos')
+      fs.mkdirSync(photosDir, { recursive: true })
+      const dbPath = path.join(photosDir, 'archive_gallery-dl.sqlite3')
+      const db = new DatabaseSync(dbPath)
+      try {
+        db.exec('CREATE TABLE archive (entry TEXT PRIMARY KEY)')
+        db.prepare('INSERT INTO archive (entry) VALUES (?)').run('instagram3451000925924683018')
+        db.prepare('INSERT INTO archive (entry) VALUES (?)').run('facebook99887766.jpg')
+      } finally {
+        db.close()
+      }
+
+      const ids = extractArchiveItemIds(tmp)
+      assert.ok(ids.includes('instagram3451000925924683018'))
+      assert.ok(ids.includes('3451000925924683018'))
+      assert.ok(ids.includes('facebook99887766.jpg'))
+      assert.ok(ids.includes('99887766'))
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
   })
 })

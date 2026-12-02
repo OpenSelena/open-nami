@@ -16,6 +16,19 @@ def find_node() -> str | None:
     return None
 
 
+def get_node_major(node_bin: str) -> int | None:
+    """Return the major Node.js version for the given executable, or None if unreadable."""
+    try:
+        out = subprocess.check_output(
+            [node_bin, "-p", "process.versions.node.split('.')[0]"],
+            text=True,
+            timeout=5,
+        ).strip()
+        return int(out)
+    except Exception:
+        return None
+
+
 def main() -> None:
     """Execute Open Nami terminal application via bundled Node.js CLI."""
     node_bin = find_node()
@@ -29,6 +42,14 @@ def main() -> None:
             "    - macOS:   brew install node\n"
             "    - Debian:  sudo apt install nodejs npm\n"
             "    - Arch:    sudo pacman -S nodejs npm\n\n"
+        )
+        sys.exit(1)
+
+    major = get_node_major(node_bin)
+    if major is not None and major < 20:
+        sys.stderr.write(
+            f"\n  Error: Node.js 20 or newer is required to run Open Nami (found v{major} at {node_bin}).\n"
+            "  Please upgrade Node.js from https://nodejs.org or via your version manager.\n\n"
         )
         sys.exit(1)
 

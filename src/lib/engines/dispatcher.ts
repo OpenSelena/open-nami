@@ -10,7 +10,7 @@ import {loadCheckpoint, saveCheckpoint, clearCheckpoint} from './checkpoint.js'
 import {filterMediaStream, parseDateBoundary, parseLimit} from './filters.js'
 import {runGalleryDl} from './gallery-dl.js'
 import {runYtDlp} from './yt-dlp.js'
-import {countMediaFilesInDir} from './storage/disk-sync.js'
+import {countMediaFilesInDir, extractArchiveItemIds} from './storage/disk-sync.js'
 import {
   TaskManager,
   defaultTaskManager,
@@ -128,7 +128,11 @@ export async function dispatchDownload(options: DispatchOptions): Promise<Engine
 
   const handleProgress = (progress: EngineProgress) => {
     defaultTaskManager.events.emit('job:progress', progress)
-    if (progress.currentFile && progress.statusText?.startsWith('Saved:')) {
+    if (
+      progress.currentFile &&
+      (progress.statusText?.startsWith('Saved:') || progress.statusText?.startsWith('Downloaded:'))
+    ) {
+      const resolvedFilePath = progress.filePath || path.join(targetDir, progress.currentFile)
       try {
         if (progress.itemId) {
           activeLedger.recordMedia({
@@ -137,7 +141,7 @@ export async function dispatchDownload(options: DispatchOptions): Promise<Engine
             author: profile.username,
             url: profile.cleanUrl || '',
             filename: progress.currentFile,
-            filePath: path.join(targetDir, progress.currentFile),
+            filePath: resolvedFilePath,
             downloadedAt: new Date().toISOString(),
           })
         }
@@ -147,12 +151,31 @@ export async function dispatchDownload(options: DispatchOptions): Promise<Engine
           author: profile.username,
           url: profile.cleanUrl || '',
           filename: progress.currentFile,
-          filePath: path.join(targetDir, progress.currentFile),
+          filePath: resolvedFilePath,
           downloadedAt: new Date().toISOString(),
         })
       } catch {}
     }
     onProgress?.(progress)
+  }
+
+  const syncCreatorArchivesToLedger = () => {
+    try {
+      const archiveIds = extractArchiveItemIds(targetDir)
+      if (archiveIds.length === 0) return
+      const nowIso = new Date().toISOString()
+      activeLedger.recordMediaBatch(
+        archiveIds.map(id => ({
+          id: `${profile.platform.toLowerCase()}:${profile.username.toLowerCase()}:${id}`,
+          platform: profile.platform,
+          author: profile.username,
+          url: profile.cleanUrl || '',
+          filename: '',
+          filePath: '',
+          downloadedAt: nowIso,
+        })),
+      )
+    } catch {}
   }
 
   try {
@@ -199,7 +222,6 @@ export async function dispatchDownload(options: DispatchOptions): Promise<Engine
           limit: remainingLimit,
           initialCursor,
           earlyExitThreshold: options.earlyExitThreshold,
-          isKnownMedia: (id) => activeLedger.hasMedia(id),
           onCheckpoint: async (key, val) => {
             if (val) {
               currentCursors[key] = val
@@ -259,7 +281,11 @@ export async function dispatchDownload(options: DispatchOptions): Promise<Engine
 
     const runNative = options.runnerOverrides?.nativeRunner ?? defaultRunNative
 
-    const runGdl = (subDir: 'Photos' | 'Videos' | 'Stories' | 'Highlights' | 'All') => {
+    const runGdl = async (subDir: 'Photos' | 'Videos' | 'Stories' | 'Highlights' | 'All'): Promise<JobRunResult> => {
+      const remainingLimit = globalLimit !== undefined ? Math.max(0, globalLimit - totalDownloaded) : undefined
+      if (remainingLimit === 0) {
+        return {success: true, downloaded: 0, skipped: 0}
+      }
       const runnerOpts = {
         profile,
         targetDir,
@@ -268,15 +294,26 @@ export async function dispatchDownload(options: DispatchOptions): Promise<Engine
         cookiesFromBrowser,
         signal: options.signal,
         writeMetadata: options.writeMetadata,
+        limit: remainingLimit,
+        since: sinceSeconds,
+        until: untilSeconds,
         abortAfterDuplicates: options.earlyExitThreshold,
         onProgress: handleProgress,
       }
-      return options.runnerOverrides?.gdlRunner
-        ? options.runnerOverrides.gdlRunner(subDir, runnerOpts)
-        : runGalleryDl(runnerOpts)
+      const gdlRes = options.runnerOverrides?.gdlRunner
+        ? await options.runnerOverrides.gdlRunner(subDir, runnerOpts)
+        : await runGalleryDl(runnerOpts)
+      if (gdlRes.downloaded > 0 || gdlRes.skipped > 0) {
+        syncCreatorArchivesToLedger()
+      }
+      return gdlRes
     }
 
-    const runYt = () => {
+    const runYt = async (): Promise<JobRunResult> => {
+      const remainingLimit = globalLimit !== undefined ? Math.max(0, globalLimit - totalDownloaded) : undefined
+      if (remainingLimit === 0) {
+        return {success: true, downloaded: 0, skipped: 0}
+      }
       const runnerOpts = {
         profile,
         targetDir,
@@ -284,12 +321,19 @@ export async function dispatchDownload(options: DispatchOptions): Promise<Engine
         cookiesFromBrowser,
         signal: options.signal,
         writeMetadata: options.writeMetadata,
+        limit: remainingLimit,
+        since: sinceSeconds,
+        until: untilSeconds,
         abortAfterDuplicates: options.earlyExitThreshold,
         onProgress: handleProgress,
       }
-      return options.runnerOverrides?.ytRunner
-        ? options.runnerOverrides.ytRunner(runnerOpts)
-        : runYtDlp(runnerOpts)
+      const ytRes = options.runnerOverrides?.ytRunner
+        ? await options.runnerOverrides.ytRunner(runnerOpts)
+        : await runYtDlp(runnerOpts)
+      if (ytRes.downloaded > 0 || ytRes.skipped > 0) {
+        syncCreatorArchivesToLedger()
+      }
+      return ytRes
     }
 
     for (const job of jobs) {
@@ -328,28 +372,34 @@ export async function dispatchDownload(options: DispatchOptions): Promise<Engine
             totalSkipped += gdlPhotos.skipped
             if (!gdlPhotos.success) recordError(gdlPhotos.error ? `[Photos] ${gdlPhotos.error}` : '[Photos] Execution failed')
 
-            handleProgress({
-              job: 'Videos',
-              downloadedCount: totalDownloaded,
-              skippedCount: totalSkipped,
-              statusText: 'switching to yt-dlp engine for videos…',
-            })
-            const ytVideos = await runYt()
-            if (ytVideos.downloaded > 0 || ytVideos.skipped > 0 || ytVideos.success) {
-              totalDownloaded += ytVideos.downloaded
-              totalSkipped += ytVideos.skipped
-              if (!ytVideos.success) recordError(ytVideos.error ? `[Videos] ${ytVideos.error}` : '[Videos] Execution failed')
-            } else if (!options.signal?.aborted) {
+            if (globalLimit === undefined || totalDownloaded < globalLimit) {
               handleProgress({
                 job: 'Videos',
                 downloadedCount: totalDownloaded,
                 skippedCount: totalSkipped,
-                statusText: 'switching to gallery-dl engine for videos…',
+                statusText: 'switching to yt-dlp engine for videos…',
               })
-              const gdlVideos = await runGdl('Videos')
-              totalDownloaded += gdlVideos.downloaded
-              totalSkipped += gdlVideos.skipped
-              if (!gdlVideos.success) recordError(gdlVideos.error ? `[Videos] ${gdlVideos.error}` : '[Videos] Execution failed')
+              const ytVideos = await runYt()
+              if (ytVideos.downloaded > 0 || ytVideos.skipped > 0) {
+                totalDownloaded += ytVideos.downloaded
+                totalSkipped += ytVideos.skipped
+                if (!ytVideos.success) recordError(ytVideos.error ? `[Videos] ${ytVideos.error}` : '[Videos] Execution failed')
+              } else if (!options.signal?.aborted) {
+                handleProgress({
+                  job: 'Videos',
+                  downloadedCount: totalDownloaded,
+                  skippedCount: totalSkipped,
+                  statusText: 'switching to gallery-dl engine for videos…',
+                })
+                const gdlVideos = await runGdl('Videos')
+                totalDownloaded += gdlVideos.downloaded
+                totalSkipped += gdlVideos.skipped
+                if (!gdlVideos.success) {
+                  recordError(gdlVideos.error ? `[Videos] ${gdlVideos.error}` : '[Videos] Execution failed')
+                } else if (gdlVideos.downloaded === 0 && gdlVideos.skipped === 0 && !ytVideos.success && ytVideos.error) {
+                  recordError(`[Videos] ${ytVideos.error}`)
+                }
+              }
             }
           }
         } else {
@@ -385,6 +435,7 @@ export async function dispatchDownload(options: DispatchOptions): Promise<Engine
         if (res.downloaded > 0 || res.skipped > 0) {
           totalDownloaded += res.downloaded
           totalSkipped += res.skipped
+          if (!res.success) recordError(res.error ? `[Videos] ${res.error}` : '[Videos] Execution failed')
         } else if (!options.signal?.aborted) {
           // Fallback to yt-dlp first for videos
           handleProgress({
@@ -394,7 +445,7 @@ export async function dispatchDownload(options: DispatchOptions): Promise<Engine
             statusText: 'switching to yt-dlp engine…',
           })
           const fbRes = await runYt()
-          if (fbRes.downloaded > 0 || fbRes.skipped > 0 || fbRes.success) {
+          if (fbRes.downloaded > 0 || fbRes.skipped > 0) {
             totalDownloaded += fbRes.downloaded
             totalSkipped += fbRes.skipped
             if (!fbRes.success) recordError(fbRes.error ? `[Videos] ${fbRes.error}` : '[Videos] Execution failed')
@@ -409,7 +460,12 @@ export async function dispatchDownload(options: DispatchOptions): Promise<Engine
             const gdlRes = await runGdl('Videos')
             totalDownloaded += gdlRes.downloaded
             totalSkipped += gdlRes.skipped
-            if (!gdlRes.success) recordError(gdlRes.error ? `[Videos] ${gdlRes.error}` : '[Videos] Execution failed')
+            if (!gdlRes.success) {
+              recordError(gdlRes.error ? `[Videos] ${gdlRes.error}` : '[Videos] Execution failed')
+            } else if (gdlRes.downloaded === 0 && gdlRes.skipped === 0 && (!fbRes.success || !res.success)) {
+              const priorErr = fbRes.error || res.error
+              if (priorErr) recordError(`[Videos] ${priorErr}`)
+            }
           }
         }
       }

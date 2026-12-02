@@ -941,6 +941,208 @@ test('createBrowserCookieCopy creates private temporary directory with secure pe
   }
 })
 
+test('dispatchDownload preserves partial native Videos errors and falls through 0-item yt-dlp exits to gallery-dl', async () => {
+  const {dispatchDownload} = await import('./dispatcher.js')
+  const fsPromises = await import('node:fs/promises')
+  const tmpDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'nami-videos-bugs-'))
+
+  try {
+    // 1. Partial native Videos error must not be swallowed
+    const partialRes = await dispatchDownload({
+      profile: {
+        platform: 'instagram',
+        username: 'partial_vid_user',
+        cleanUrl: 'https://www.instagram.com/partial_vid_user/',
+        rawInput: 'partial_vid_user',
+      },
+      choice: 'videos',
+      outputDir: tmpDir,
+      noTrack: true,
+      runnerOverrides: {
+        nativeRunner: async () => ({
+          success: false,
+          downloaded: 2,
+          skipped: 0,
+          error: 'clip3.mp4: HTTP 500',
+        }),
+      },
+    })
+    assert.equal(partialRes.downloadedCount, 2)
+    assert.deepEqual(partialRes.errors, ['[Videos] clip3.mp4: HTTP 500'])
+
+    // 2. yt-dlp returning success:true with 0 items must still fall through to gallery-dl
+    let gdlCalled = false
+    const emptyYtRes = await dispatchDownload({
+      profile: {
+        platform: 'x',
+        username: 'empty_yt_user',
+        cleanUrl: 'https://x.com/empty_yt_user',
+        rawInput: 'empty_yt_user',
+      },
+      choice: 'videos',
+      outputDir: tmpDir,
+      noTrack: true,
+      runnerOverrides: {
+        nativeRunner: async () => ({success: true, downloaded: 0, skipped: 0}),
+        ytRunner: async () => ({success: true, downloaded: 0, skipped: 0}),
+        gdlRunner: async () => {
+          gdlCalled = true
+          return {success: true, downloaded: 2, skipped: 0}
+        },
+      },
+    })
+    assert.equal(gdlCalled, true)
+    assert.equal(emptyYtRes.downloadedCount, 2)
+  } finally {
+    await fsPromises.rm(tmpDir, {recursive: true, force: true})
+  }
+})
+
+test('Tier 2 arg builders and dispatchDownload forward limit, since, and until filters', async () => {
+  const {buildGalleryDlArgs} = await import('./gallery-dl.js')
+  const {buildYtDlpArgs} = await import('./yt-dlp.js')
+  const {dispatchDownload} = await import('./dispatcher.js')
+  const fsPromises = await import('node:fs/promises')
+
+  const gdlArgs = buildGalleryDlArgs({
+    destDir: '/tmp/out',
+    subDir: 'Photos',
+    platform: 'instagram',
+    cleanUrl: 'https://www.instagram.com/creator/',
+    username: 'creator',
+    limit: 15,
+    since: 1735689600,
+    until: 1738367999,
+  })
+  assert.equal(gdlArgs[gdlArgs.indexOf('--range') + 1], '1-15')
+  assert.equal(gdlArgs[gdlArgs.indexOf('--date-after') + 1], '1735689600')
+  assert.equal(gdlArgs[gdlArgs.indexOf('--date-before') + 1], '1738367999')
+
+  const ytArgs = buildYtDlpArgs({
+    destDir: '/tmp/out/Videos',
+    platform: 'tiktok',
+    cleanUrl: 'https://www.tiktok.com/@creator',
+    limit: 5,
+    since: 1735689600,
+    until: 1738367999,
+  })
+  assert.equal(ytArgs[ytArgs.indexOf('--max-downloads') + 1], '5')
+  assert.equal(ytArgs[ytArgs.indexOf('--dateafter') + 1], '20250101')
+  assert.equal(ytArgs[ytArgs.indexOf('--datebefore') + 1], '20250131')
+
+  const tmpDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'nami-tier2-filters-'))
+  try {
+    let capturedGdlOpts: any = null
+    let capturedYtOpts: any = null
+    await dispatchDownload({
+      profile: {
+        platform: 'x',
+        username: 'filter_forward',
+        cleanUrl: 'https://x.com/filter_forward',
+        rawInput: 'filter_forward',
+      },
+      choice: 'all',
+      outputDir: tmpDir,
+      limit: 10,
+      since: '2025-01-01',
+      until: '2025-01-31',
+      noTrack: true,
+      runnerOverrides: {
+        nativeRunner: async () => ({success: false, downloaded: 0, skipped: 0, error: 'Blocked'}),
+        gdlRunner: async (_subDir, opts) => {
+          capturedGdlOpts = opts
+          return {success: true, downloaded: 4, skipped: 0}
+        },
+        ytRunner: async (opts) => {
+          capturedYtOpts = opts
+          return {success: true, downloaded: 2, skipped: 0}
+        },
+      },
+    })
+    assert.equal(capturedGdlOpts.limit, 10)
+    assert.ok(typeof capturedGdlOpts.since === 'number')
+    assert.ok(typeof capturedGdlOpts.until === 'number')
+    assert.equal(capturedYtOpts.limit, 6)
+    assert.equal(capturedYtOpts.since, capturedGdlOpts.since)
+    assert.equal(capturedYtOpts.until, capturedGdlOpts.until)
+  } finally {
+    await fsPromises.rm(tmpDir, {recursive: true, force: true})
+  }
+})
+
+test('runGalleryDl and runYtDlp parse spawned stdout/stderr and emit Saved progress with filePath', async () => {
+  const {runGalleryDl} = await import('./gallery-dl.js')
+  const {runYtDlp} = await import('./yt-dlp.js')
+  const fsPromises = await import('node:fs/promises')
+  const tmpDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'nami-spawn-parse-'))
+
+  const prevGdl = process.env.GALLERY_DL_PATH
+  const prevYt = process.env.YT_DLP_PATH
+  try {
+    const gdlScript = path.join(tmpDir, 'mock-gdl.js')
+    await fsPromises.writeFile(
+      gdlScript,
+      `console.log(${JSON.stringify(path.join(tmpDir, 'Photos', '12345.jpg'))});\nconsole.log('# ' + ${JSON.stringify(path.join(tmpDir, 'Photos', '12344.jpg'))});\n`,
+    )
+    const ytScript = path.join(tmpDir, 'mock-yt.js')
+    await fsPromises.writeFile(
+      ytScript,
+      `console.log('[download] Destination: ' + ${JSON.stringify(path.join(tmpDir, 'Videos', 'Sample [vid_987].mp4'))});\nconsole.log('[download] 100% of 1.20MiB in 00:01');\nconsole.log('[download] vid_111: has already been recorded in the archive');\n`,
+    )
+
+    let gdlExe = gdlScript
+    let ytExe = ytScript
+    if (process.platform === 'win32') {
+      gdlExe = path.join(tmpDir, 'mock-gdl.cmd')
+      ytExe = path.join(tmpDir, 'mock-yt.cmd')
+      await fsPromises.writeFile(gdlExe, `@echo off\r\n"${process.execPath}" "${gdlScript}" %*\r\n`)
+      await fsPromises.writeFile(ytExe, `@echo off\r\n"${process.execPath}" "${ytScript}" %*\r\n`)
+    } else {
+      await fsPromises.writeFile(gdlScript, `#!/usr/bin/env node\nconsole.log(${JSON.stringify(path.join(tmpDir, 'Photos', '12345.jpg'))});\nconsole.log('# ' + ${JSON.stringify(path.join(tmpDir, 'Photos', '12344.jpg'))});\n`)
+      await fsPromises.writeFile(ytScript, `#!/usr/bin/env node\nconsole.log('[download] Destination: ' + ${JSON.stringify(path.join(tmpDir, 'Videos', 'Sample [vid_987].mp4'))});\nconsole.log('[download] 100% of 1.20MiB in 00:01');\nconsole.log('[download] vid_111: has already been recorded in the archive');\n`)
+      await fsPromises.chmod(gdlScript, 0o755)
+      await fsPromises.chmod(ytScript, 0o755)
+    }
+
+    process.env.GALLERY_DL_PATH = gdlExe
+    process.env.YT_DLP_PATH = ytExe
+
+    const gdlEvents: any[] = []
+    const gdlRes = await runGalleryDl({
+      profile: {platform: 'instagram', username: 'spawn_u', cleanUrl: 'https://instagram.com/spawn_u/', rawInput: 'spawn_u'},
+      targetDir: tmpDir,
+      subDir: 'Photos',
+      onProgress: p => gdlEvents.push(p),
+    })
+    assert.equal(gdlRes.success, true)
+    assert.equal(gdlRes.downloaded, 1)
+    assert.equal(gdlRes.skipped, 1)
+    const gdlSaved = gdlEvents.find(e => e.statusText === 'Saved: 12345.jpg')
+    assert.ok(gdlSaved)
+    assert.equal(gdlSaved.filePath, path.join(tmpDir, 'Photos', '12345.jpg'))
+
+    const ytEvents: any[] = []
+    const ytRes = await runYtDlp({
+      profile: {platform: 'tiktok', username: 'spawn_u', cleanUrl: 'https://tiktok.com/@spawn_u', rawInput: 'spawn_u'},
+      targetDir: tmpDir,
+      onProgress: p => ytEvents.push(p),
+    })
+    assert.equal(ytRes.success, true)
+    assert.equal(ytRes.downloaded, 1)
+    assert.equal(ytRes.skipped, 1)
+    const ytSaved = ytEvents.find(e => e.statusText === 'Saved: Sample [vid_987].mp4')
+    assert.ok(ytSaved)
+    assert.equal(ytSaved.itemId, 'vid_987')
+    assert.equal(ytSaved.filePath, path.join(tmpDir, 'Videos', 'Sample [vid_987].mp4'))
+  } finally {
+    if (prevGdl !== undefined) process.env.GALLERY_DL_PATH = prevGdl
+    else delete process.env.GALLERY_DL_PATH
+    if (prevYt !== undefined) process.env.YT_DLP_PATH = prevYt
+    else delete process.env.YT_DLP_PATH
+    await fsPromises.rm(tmpDir, {recursive: true, force: true})
+  }
+})
+
 
 
 
