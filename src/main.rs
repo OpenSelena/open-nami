@@ -226,15 +226,40 @@ fn doctor_check_binary(bin:&str)->bool{
     }
     false
 }
+fn doctor_cookie_ok(plat:Platform,pref:&str)->bool{
+    if cookies::find_cookie_file(plat,None).is_some(){ return true; }
+    if pref.eq_ignore_ascii_case("none"){ return false; }
+    let probe=std::env::temp_dir().join(format!("open-nami-doctor-{}-{}.txt",plat.as_str(),std::process::id()));
+    let mut ok=false;
+    if cookies::export_cookies_for_platform(pref,plat.as_str(),&probe){
+        ok=std::fs::metadata(&probe).map(|m|m.len()>20).unwrap_or(false);
+    }
+    let _=std::fs::remove_file(&probe);
+    if !ok{
+        if let Some(db)=cookies::detect_system_default_browser(){ if db.engine!="firefox"{ ok=db.available; } }
+    }
+    ok
+}
 fn run_doctor()->i32{
-    // update + announcement like TS doctor (bounded network timeouts inside notify)
-    let update=notify::check_for_update(VERSION);
-    let announcement=notify::fetch_and_dismiss_announcement(VERSION);
+    let bridge_pref=config::load_config().cookies_from_browser;
+    let platforms=[("instagram",Platform::Instagram),("tiktok",Platform::Tiktok),("facebook",Platform::Facebook),("x",Platform::X)];
+    // All probes concurrently: network (update+announcement), engine spawns, cookie exports.
+    let (update,announcement,engine_results,cookie_results)=std::thread::scope(|s|{
+        let u=s.spawn(||notify::check_for_update(VERSION));
+        let a=s.spawn(||notify::fetch_and_dismiss_announcement(VERSION));
+        let eh:Vec<_>=["gallery-dl","yt-dlp","ffmpeg"].iter().map(|bin|{ let bin=*bin; s.spawn(move||(bin,doctor_check_binary(bin))) }).collect();
+        let ch:Vec<_>=platforms.iter().map(|(_n,plat)|{ let plat=*plat; let pref=bridge_pref.clone(); s.spawn(move||doctor_cookie_ok(plat,&pref)) }).collect();
+        (
+            u.join().unwrap_or(notify::UpdateInfo{latest_version:None,last_checked:0,update_available:false}),
+            a.join().unwrap_or(None),
+            eh.into_iter().map(|h|h.join().unwrap_or(("?",false))).collect::<Vec<_>>(),
+            ch.into_iter().map(|h|h.join().unwrap_or(false)).collect::<Vec<_>>(),
+        )
+    });
     let update_text=if update.update_available{ if let Some(v)=&update.latest_version{format!("\x1b[33m(update available: v{})\x1b[0m",v)}else{"(latest)".into()} } else {"\x1b[32m(latest)\x1b[0m".into()};
     println!("\n  \x1b[36mOpen Nami Doctor\x1b[0m (v{} {})\n",VERSION,update_text);
     let rust_ver=std::process::Command::new("rustc").arg("--version").output().map(|o|String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default(); let rust_ver=if rust_ver.is_empty(){format!("open-nami v{} (Rust)",VERSION)}else{rust_ver};
     println!("  \x1b[1mRuntime:\x1b[0m {}",rust_ver);
-    // storage check
     let mut storage_ok=false;
     {
         let test_dir=paths::get_open_nami_dir();
@@ -245,26 +270,12 @@ fn run_doctor()->i32{
     }
     println!("  \x1b[1mStorage:\x1b[0m {}",if storage_ok{"\x1b[32m✓ Ready\x1b[0m"}else{"\x1b[31m✗ Inaccessible\x1b[0m"});
     println!("  \x1b[1mEngines:\x1b[0m");
-    for bin in ["gallery-dl","yt-dlp","ffmpeg"]{
-        let ok=doctor_check_binary(bin);
-        println!("    {} {}",if ok{"\x1b[32m✓\x1b[0m"}else{"\x1b[31m✗\x1b[0m"},bin);
+    for (bin,ok) in &engine_results{
+        println!("    {} {}",if *ok{"\x1b[32m✓\x1b[0m"}else{"\x1b[31m✗\x1b[0m"},bin);
     }
     println!("  \x1b[1mCookies:\x1b[0m");
-    let avail=cookies::detect_available_cookies(None);
-    let bridge_pref=config::load_config().cookies_from_browser;
-    for (name,p) in [("instagram",Platform::Instagram),("tiktok",Platform::Tiktok),("facebook",Platform::Facebook),("x",Platform::X)]{
-        let mut ok=avail.contains(&p);
-        if !ok && !bridge_pref.eq_ignore_ascii_case("none"){
-            // Gecko bridge: test-export to a temp file (deleted immediately)
-            let probe=std::env::temp_dir().join(format!("open-nami-doctor-{}-{}.txt",p.as_str(),std::process::id()));
-            if cookies::export_cookies_for_platform(&bridge_pref,p.as_str(),&probe){
-                ok=std::fs::metadata(&probe).map(|m|m.len()>20).unwrap_or(false);
-            }
-            let _=std::fs::remove_file(&probe);
-            // Chromium/other bridge: engines read the browser directly when one is detected
-            if !ok{ if let Some(db)=cookies::detect_system_default_browser(){ if db.engine!="firefox"{ ok=db.available; } } }
-        }
-        println!("    {} {}",if ok{"\x1b[32m✓\x1b[0m"}else{"\x1b[90m○\x1b[0m"},name);
+    for ((name,_plat),ok) in platforms.iter().zip(cookie_results.iter()){
+        println!("    {} {}",if *ok{"\x1b[32m✓\x1b[0m"}else{"\x1b[90m○\x1b[0m"},name);
     }
     if let Some(a)=announcement{
         let tag=match a.level.as_deref(){Some("warning")=>"UPDATE",Some("alert")=>"ALERT",_=>"INFO"};
@@ -275,6 +286,7 @@ fn run_doctor()->i32{
     println!();
     0
 }
+
 fn main()->ExitCode{
     #[cfg(unix)] unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL); }
     let args:Vec<String>=std::env::args().skip(1).collect();

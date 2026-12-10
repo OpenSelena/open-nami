@@ -680,8 +680,12 @@ fn settings_download_feedback(dir:&str)->String{
 
 fn compute_settings_report(cookies_dir:&str)->SettingsReport{
     let works=|bin:&str,flag:&str|{ if crate::engines::command_works(bin,&[flag]){return true;} let (cmd,base)=crate::engines::resolve_engine_command(bin); let mut args=base; args.push(flag.into()); let refs:Vec<&str>=args.iter().map(|s|s.as_str()).collect(); crate::engines::command_works(&cmd,&refs) };
-    let gdl=works("gallery-dl","--version"); let yt=works("yt-dlp","--version");
-    let ff=crate::engines::command_works("ffmpeg",&["-version"]);
+    let (gdl,yt,ff)=std::thread::scope(|s|{
+        let a=s.spawn(||works("gallery-dl","--version"));
+        let b=s.spawn(||works("yt-dlp","--version"));
+        let c=s.spawn(||crate::engines::command_works("ffmpeg",&["-version"]));
+        (a.join().unwrap_or(false),b.join().unwrap_or(false),c.join().unwrap_or(false))
+    });
     let mut storage_ok=false;
     { let d=dirs::home_dir().unwrap_or_default().join(".open-nami"); if std::fs::create_dir_all(&d).is_ok(){ let f=d.join(format!(".doctor_test_{}",std::process::id())); if std::fs::write(&f,"ok").is_ok(){ let _=std::fs::remove_file(&f); storage_ok=true; } } }
     let mut cookiesfound:Vec<String>=crate::cookies::detect_available_cookies(if cookies_dir.trim().is_empty(){None}else{Some(cookies_dir)}).iter().map(|x|x.as_str().to_string()).collect();

@@ -39,7 +39,8 @@ impl MediaLedger{
       CREATE TABLE IF NOT EXISTS media_ledger (id TEXT PRIMARY KEY COLLATE NOCASE, platform TEXT COLLATE NOCASE, author TEXT COLLATE NOCASE, url TEXT, filename TEXT, file_path TEXT, downloaded_at TEXT);
       CREATE TABLE IF NOT EXISTS checkpoints (key TEXT PRIMARY KEY, platform TEXT, username TEXT, target_dir TEXT, cursors_json TEXT, updated_at TEXT);
       CREATE TABLE IF NOT EXISTS tracked_profiles (platform TEXT NOT NULL, username TEXT NOT NULL, profile_url TEXT NOT NULL, target_dir TEXT NOT NULL, choice TEXT NOT NULL, last_pulled_at TEXT NOT NULL, media_count INTEGER DEFAULT 0, status TEXT, PRIMARY KEY (platform, username));
-      CREATE TABLE IF NOT EXISTS untracked_profiles (platform TEXT NOT NULL, username TEXT NOT NULL, untracked_at TEXT NOT NULL, PRIMARY KEY (platform, username));"); }
+      CREATE TABLE IF NOT EXISTS untracked_profiles (platform TEXT NOT NULL, username TEXT NOT NULL, untracked_at TEXT NOT NULL, PRIMARY KEY (platform, username));
+      CREATE TABLE IF NOT EXISTS disk_sync_meta (key TEXT PRIMARY KEY, value TEXT);"); }
     pub fn has_media(&self,id:&str,platform:Option<&str>,username:Option<&str>)->bool{
         if id.is_empty(){return false;}
         let c=self.conn.lock().unwrap();
@@ -79,12 +80,42 @@ impl MediaLedger{
     pub fn clear_tracked_profiles(&self){ let now=now_iso(); let c=self.conn.lock().unwrap(); let _=c.execute_batch(&format!("INSERT OR REPLACE INTO untracked_profiles (platform,username,untracked_at) SELECT platform,username,'{}' FROM tracked_profiles; DELETE FROM tracked_profiles;",now)); }
     pub fn sync_disk_profiles(&self,custom_base:Option<&str>,force:bool)->(usize,usize,usize){
         if self.resolved_path.to_string_lossy()==":memory:" && !force {return (0,0,0);}
-        let now=SystemTime::now().duration_since(UNIX_EPOCH).map(|d|d.as_millis() as u64).unwrap_or(0);
-        { let mut last=self.last_disk_sync_ms.lock().unwrap(); if !force && now.saturating_sub(*last)<30000{return (0,0,0);} *last=now; }
+        let now_ms=SystemTime::now().duration_since(UNIX_EPOCH).map(|d|d.as_millis() as u64).unwrap_or(0);
+        { let mut last=self.last_disk_sync_ms.lock().unwrap(); if !force && now_ms.saturating_sub(*last)<30000{return (0,0,0);} *last=now_ms; }
+        if !force{
+            let fp=dir_fingerprint(&resolve_download_base_dir(custom_base));
+            let stored={ let c=self.conn.lock().unwrap(); c.query_row("SELECT value FROM disk_sync_meta WHERE key='fingerprint'",[],|r|r.get::<_,String>(0)).optional().ok().flatten() };
+            if stored.as_deref()==Some(fp.as_str()){ return (0,0,0); }
+            let res=sync_disk_profiles_to_ledger(self,custom_base);
+            let fp2=dir_fingerprint(&resolve_download_base_dir(custom_base));
+            { let c=self.conn.lock().unwrap(); let _=c.execute("INSERT OR REPLACE INTO disk_sync_meta (key,value) VALUES ('fingerprint',?)",params![fp2]); }
+            return res;
+        }
         sync_disk_profiles_to_ledger(self,custom_base)
     }
 }
 
+pub fn dir_fingerprint(base:&Path)->String{
+    fn walk(cur:&Path,depth:usize,out:&mut Vec<String>){
+        let md=std::fs::metadata(cur).ok();
+        let mt=md.and_then(|m|m.modified().ok()).and_then(|tms|tms.duration_since(UNIX_EPOCH).ok()).map(|d|d.as_millis()).unwrap_or(0);
+        out.push(format!("{}@{}",cur.to_string_lossy(),mt));
+        if depth>=3{return;}
+        let rd=match std::fs::read_dir(cur){Ok(r)=>r,Err(_)=>return};
+        let mut entries:Vec<_>=rd.flatten().collect();
+        entries.sort_by_key(|e|e.file_name());
+        for e in entries{
+            let p=e.path();
+            if p.is_dir(){ walk(&p,depth+1,out); }
+        }
+    }
+    if !base.exists(){ return "missing".to_string(); }
+    let mut parts:Vec<String>=Vec::new();
+    walk(base,0,&mut parts);
+    let mut h:u64=1469598103934665603;
+    for part in &parts{ for b in part.bytes(){ h^=b as u64; h=h.wrapping_mul(1099511628211); } }
+    format!("{}:{}",parts.len(),h)
+}
 pub const IMAGE_EXTS:[&str;6]=["jpg","jpeg","png","webp","heic","gif"];
 pub const VIDEO_EXTS:[&str;7]=["mp4","mov","mkv","webm","avi","m4v","flv"];
 pub const AUDIO_EXTS:[&str;4]=["mp3","m4a","wav","aac"];
