@@ -2,15 +2,15 @@
 
 ## Commands
 
-* `npm test`: Run unit tests via `tsx --test src/**/*.test.ts`.
-* `npm run typecheck`: Check TypeScript types (`tsc --noEmit`).
-* `npm run build`: Bundle to `dist/` with `tsup`.
-* `npm run dev`: Rebuild on change (`tsup --watch`).
-* `npm start`: Launch the interactive TUI (`node dist/cli.js`).
+* `cargo test`: Run unit tests.
+* `cargo check`: Check types.
+* `cargo build --release`: Bundle to `target/release/open-nami`.
+* `cargo run`: Launch the interactive TUI (locates `src/main.rs`).
+* `./target/release/open-nami --doctor`: Diagnostics.
 
 ## Architecture
 
-Terminal-first bulk social media profile downloader for Instagram, TikTok, Facebook & X, powered by `gallery-dl`, `yt-dlp`, React 19, and Ink 7.
+Terminal-first bulk social media profile downloader for Instagram, TikTok, Facebook & X, powered by Rust, `gallery-dl`, `yt-dlp`, Ratatui and Crossterm. Native extractors in `src/extractors/` with engine fallback in `src/engines.rs`; SQLite registry (`~/.open-nami/nami.db`) and `config.json` are compatible with the former TypeScript build.
 See `GLOSSARY.md` for domain terminology and anti-bot hardening rules.
 
 ---

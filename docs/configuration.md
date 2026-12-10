@@ -41,7 +41,7 @@ While inside the interactive TUI, press **`Ctrl+S` (`^s`)** anytime to open the 
 * **Download Directory**: View or modify the default root save path.
 * **Write Captions & Metadata Sidecars (.json)**: Toggle `[ENABLED]` or `[DISABLED]`.
 * **Default Post Limit**: Cycle the default per-profile item limit (`ALL`, `10`, `25`, `50`, `100`).
-* **System Diagnostics**: Displays Node.js version, engine availability (`gallery-dl`, `yt-dlp`, `ffmpeg`), SQLite storage status, and detected cookies.
+* **System Diagnostics**: Displays Rust runtime version, engine availability (`gallery-dl`, `yt-dlp`, `ffmpeg`), SQLite storage status, and detected cookies.
 * **Theme Switching**: Cycle through color themes on the fly with **`Ctrl+T` (`^t`)**.
 
 ---

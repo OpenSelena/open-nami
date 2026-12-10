@@ -10,8 +10,6 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/open-nami"><img src="https://img.shields.io/npm/v/open-nami?style=for-the-badge&color=C15F3C" alt="npm version" /></a>
-  <a href="https://pypi.org/project/open-nami/"><img src="https://img.shields.io/pypi/v/open-nami?style=for-the-badge&color=3775A9" alt="PyPI version" /></a>
   <a href="https://github.com/OpenSelena/open-nami/releases/latest"><img src="https://img.shields.io/github/v/release/OpenSelena/open-nami?style=for-the-badge&label=release&color=F28500" alt="Latest release" /></a>
   <a href="https://github.com/OpenSelena/open-nami/stargazers"><img src="https://img.shields.io/github/stars/OpenSelena/open-nami?style=for-the-badge&color=FFD426" alt="GitHub stars" /></a>
 </p>
@@ -69,7 +67,7 @@ Open Nami puts that workflow behind one terminal UI and one short CLI (`open-nam
 | | Open Nami | `gallery-dl` / `yt-dlp` alone | Single-site web downloaders |
 |---|---|---|---|
 | **Supported feeds** | Instagram, TikTok, Facebook, and X native extractors + engine failover | Works, requires per-site config and flags | One site, often one post at a time |
-| **Setup** | `npm i -g open-nami` or `pip install open-nami`; binaries auto-download | Manual install, `PATH` setup, cookie flags | None |
+| **Setup** | Single Rust binary via `cargo install`; engines auto-download | Manual install, `PATH` setup, cookie flags | None |
 | **Logged-in cookies** | Browser Cookie Bridge auto-detects OS default browser + `0600` temp isolation | Manual `--cookies` export or browser arg per call | Paste session or none |
 | **Incremental updates** | SQLite tracking (`nami pull`) stops after 5 consecutive archived posts | Separate archive flags per tool | No |
 | **Rate limits & WAF** | Platform sleep jitter, Slardar WAF solver, Chrome TLS fallback, 429 cooldown | Manual flags per site | Rate-limited or server-queued |
@@ -81,7 +79,7 @@ Open Nami builds on `gallery-dl` and `yt-dlp` for fallback extraction and would 
 
 ## Install
 
-Requires **Node.js 20+** (22.5+ enables native `node:sqlite`; Node 20 falls back cleanly to disk-persisted JSON storage). `gallery-dl` and `yt-dlp` download automatically into `~/.open-nami/bin/` on first run. Install `ffmpeg` if you want stream muxing and best-quality video merges.
+Single static Rust binary — no Node.js or Python required. `gallery-dl` and `yt-dlp` download automatically into `~/.open-nami/bin/` on first run. Install `ffmpeg` if you want stream muxing and best-quality video merges.
 
 <table>
   <tr>
@@ -90,14 +88,14 @@ Requires **Node.js 20+** (22.5+ enables native `node:sqlite`; Node 20 falls back
     <th align="left">Notes</th>
   </tr>
   <tr>
-    <td><b>npm</b></td>
-    <td><code>npm install -g open-nami</code></td>
+    <td><b>cargo</b></td>
+    <td><code>cargo install --git https://github.com/OpenSelena/open-nami</code></td>
     <td>Registers <code>open-nami</code>, <code>opennami</code>, <code>nami</code>, and <code>on</code> globally</td>
   </tr>
   <tr>
     <td><b>pip (PyPI)</b></td>
-    <td><code>pip install open-nami</code></td>
-    <td>Python wrapper bundled with standalone CLI (still uses Node.js 20+)</td>
+    <td><code>cargo build --release</code> then copy <code>target/release/open-nami</code> to your PATH</td>
+    <td>Build from source (Rust toolchain required)</td>
   </tr>
   <tr>
     <td><b>Homebrew</b></td>
@@ -111,8 +109,8 @@ Requires **Node.js 20+** (22.5+ enables native `node:sqlite`; Node 20 falls back
   </tr>
   <tr>
     <td><b>Zero-install</b></td>
-    <td><code>npx open-nami [profile-or-url]</code></td>
-    <td>Run directly without installing globally</td>
+    <td><code>cargo run -- [profile-or-url]</code></td>
+    <td>Run from a source checkout without installing</td>
   </tr>
 </table>
 
@@ -243,7 +241,7 @@ Open Nami only downloads public media or content your own logged-in cookies can 
 Yes. MIT-licensed, no paid tier, no ads, and no telemetry accounts.
 
 **Is Open Nami just a wrapper around `gallery-dl` and `yt-dlp`?**
-Partly. Both engines handle fallback extraction and media muxing, and Open Nami provisions and updates them automatically. On top of that sit Tier 1 native extractors (including TikTok Slardar WAF solving and Instagram/Facebook fallbacks), a Browser Cookie Bridge, SQLite incremental pull tracking (`nami pull`), clipboard watching, and an Ink terminal UI.
+Partly. Both engines handle fallback extraction and media muxing, and Open Nami provisions and updates them automatically. On top of that sit Tier 1 native extractors (including TikTok Slardar WAF solving and Instagram/Facebook fallbacks), a Browser Cookie Bridge, SQLite incremental pull tracking (`nami pull`), clipboard watching, and a Ratatui terminal UI.
 
 **Can it download Instagram stories, highlights, or private profiles?**
 Yes, when authenticated via your own browser session (Browser Cookie Bridge, set to `auto` by default) or Netscape cookie files (`instagram_cookies.txt`). See [Cookie Authentication](https://github.com/OpenSelena/open-nami/blob/main/docs/cookies.md).
@@ -254,32 +252,29 @@ Open Nami walks each tracked profile in reverse chronological order and halts on
 **Can I run it headlessly in cron or shell scripts?**
 Yes. Pass both a profile target and a media flag (`nami @creator --photos -o /data/archives`) or run `nami pull`, `nami list`, `nami -b list.txt`, or `nami --doctor`.
 
-**Does it need Python?**
-Not required if installed via npm or Homebrew (`gallery-dl` and `yt-dlp` standalone binaries auto-download into `~/.open-nami/bin/`). Python 3.9+ is only needed if you install the PyPI wrapper package (`pip install open-nami`), which still invokes Node.js 20+.
+**Does it need Python or Node.js?**
+No. The Rust binary is standalone; `gallery-dl` and `yt-dlp` standalone binaries auto-download into `~/.open-nami/bin/` on first run (Python module fallback is used only if those binaries are unavailable).
 
 ---
 
 ## Build from source
 
-Requires [Node.js](https://nodejs.org/) 20+ and npm:
+Requires [Rust](https://www.rust-lang.org/tools/install) (stable):
 
 ```sh
 git clone https://github.com/OpenSelena/open-nami.git
 cd open-nami
-npm ci
-npm test && npm run typecheck && npm run build
-npm start
+cargo test && cargo build --release
+./target/release/open-nami
 ```
-
----
 
 ## Credits
 
 Open Nami is built on:
 
 - [gallery-dl](https://github.com/mikf/gallery-dl), [yt-dlp](https://github.com/yt-dlp/yt-dlp), and [FFmpeg](https://ffmpeg.org/) for fallback extraction and stream muxing
-- [React](https://react.dev/), [Ink](https://github.com/vadimdemedes/ink), and [ink-select-input](https://github.com/vadimdemedes/ink-select-input) for the terminal interface
-- [tsup](https://tsup.egoist.dev/) and [tsx](https://tsx.is/) for bundling and TypeScript test execution
+- [Ratatui](https://ratatui.rs/) and [Crossterm](https://github.com/crossterm-rs/crossterm) for the terminal interface
+- [reqwest](https://github.com/seanmonstar/reqwest) (rustls) and [rusqlite](https://github.com/rusqlite/rusqlite) (bundled SQLite) for HTTP and the media ledger
 
 ---
 
@@ -290,5 +285,5 @@ Bug reports and pull requests go to [Issues](https://github.com/OpenSelena/open-
 Open Nami is released under the [MIT License](https://github.com/OpenSelena/open-nami/blob/main/LICENSE) by [OpenSelena](https://github.com/OpenSelena).
 
 <p align="center">
-  <a href="https://github.com/OpenSelena/open-nami/releases/latest"><b>Latest release</b></a> · <a href="https://www.npmjs.com/package/open-nami">npm</a> · <a href="https://pypi.org/project/open-nami/">PyPI</a> · <a href="https://github.com/OpenSelena/open-nami/blob/main/LICENSE">MIT</a>
+  <a href="https://github.com/OpenSelena/open-nami/releases/latest"><b>Latest release</b></a> · <a href="https://github.com/OpenSelena/open-nami/blob/main/LICENSE">MIT</a>
 </p>

@@ -101,7 +101,7 @@ These flags skip the interactive picker and download the selected media category
 
 | Flag | Description |
 | :--- | :--- |
-| `--doctor` | Check Node.js runtime, SQLite storage, engine binaries (`gallery-dl`, `yt-dlp`, `ffmpeg`), and cookie availability |
+| `--doctor` | Check Rust runtime, SQLite storage, engine binaries (`gallery-dl`, `yt-dlp`, `ffmpeg`), and cookie availability |
 | `-U, --update` | Update bundled download engines (`yt-dlp` and `gallery-dl`) to latest release |
 | `--update-ytdlp` | Update only the bundled `yt-dlp` executable |
 | `--update-gallerydl` | Update only the bundled `gallery-dl` executable |

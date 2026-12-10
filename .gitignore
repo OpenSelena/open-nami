@@ -1,6 +1,4 @@
-node_modules/
-dist/
-**/dist/
+/target/
 *.egg-info/
 /cookies/
 !src/lib/cookies/

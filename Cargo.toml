@@ -1,0 +1,33 @@
+[package]
+name = "open-nami"
+version = "2.0.0"
+edition = "2021"
+license = "MIT"
+description = "Open Nami: terminal-first bulk social media profile downloader for Instagram, TikTok, Facebook & X."
+repository = "https://github.com/OpenSelena/open-nami"
+
+[[bin]]
+name = "open-nami"
+path = "src/main.rs"
+
+[dependencies]
+ratatui = "0.29"
+crossterm = "0.29"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls-native-roots", "socks"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+url = "2"
+regex = "1"
+dirs = "6"
+sha2 = "0.10"
+base64 = "0.22"
+rand = "0.8"
+libc = "0.2"
+arboard = "3"
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true
